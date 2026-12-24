@@ -15,8 +15,8 @@ Verified locally on 2026-12-23 with Python 3.11 and 3.12. On `main`, every CI jo
 |---|---|
 | `ruff check` / `ruff format --check` | passing |
 | `mypy src` | passing |
-| `pytest -m "not docker"` | 153 passing, 93% coverage |
-| `pytest -m docker` (weak / hardened containers) | 9 passing |
+| `pytest -m "not docker"` | 157 passing, 93% coverage |
+| `pytest -m docker` (audits, plus the SSH fixes against a real sshd) | 30 passing |
 | `ansible-lint` on the generated playbook | passing, profile `production` |
 | `ansible-playbook --syntax-check` | passing |
 | `blindagem.pyz` build and run | passing |
@@ -44,18 +44,36 @@ This job was green in September but would have failed on the next push. `typer` 
 2026-11-09, depends on `pydantic`, and its C extension cannot be imported from inside a zip, so
 `blindagem.pyz` crashed on start. `typer` is now capped below 0.29.
 
-## Open item: SSH fixes can have no effect
+## Fixed: SSH fixes without effect, and a lock-out
 
-The playbook writes its settings to `sshd_config.d/10-blindagem.conf`. OpenSSH keeps the first
-value it reads, so any drop-in that sorts earlier wins. In the weak container `00-weak.conf`
-does, and `ssh.root_login`, `ssh.password_auth`, `ssh.max_auth_tries` and `ssh.x11_forwarding`
-still fail after the playbook reports them as changed. The end-to-end run does not catch this:
-it only asks for fewer failures, not for every automated finding to be gone.
+Applying the v1.0.0 playbook to the weak container ended with exit 0 while `sshd -T` still
+answered `permitrootlogin yes`: `00-weak.conf` sorts before `10-blindagem.conf`. Where the
+settings did take effect, a server whose only key belonged to root was left with no way in,
+because the guard accepted that key and the playbook then disabled root login. Both were
+reproduced in containers before the fix.
+
+The playbook now writes `00-blindagem.conf`, checks the result with `sshd -T`, and fails naming
+the conflicting file. `tests/test_docker_ssh.py` covers conflicts, `Match` blocks, a config
+without `Include`, the upgrade from 1.0.0, seven lock-out cases and real logins.
+
+Known limits:
+
+- `Match` blocks that apply to some connections only are listed, not treated as a failure.
+- The guard does not read `AllowUsers` or `AuthorizedKeysCommand`, and cannot tell whether the
+  key holder may use sudo.
+- The containers have no service manager, so the real `Restart ssh` is not exercised.
+
+## Open item: `fix` does nothing in `blindagem.pyz`
+
+`blindagem.pyz fix` reports "0 tasks" and lists every finding as manual work. The task files
+are looked up with `Path(__file__)`, which finds nothing inside a zip. The pip install is not
+affected. CI does not catch it because the job only runs `list-checks`.
 
 ## To do before showing this to anyone
 
 - [ ] Push `fix/ci-e2e` and confirm the end-to-end job is green in CI.
-- [ ] Make the SSH fixes win over earlier drop-ins (above), and assert it in the end-to-end run.
+- [ ] Make `fix` work from `blindagem.pyz` (above), then publish a release: v1.0.0 has both SSH
+      problems.
 - [ ] Record `docs/screenshots/demo.gif` and uncomment the image line in `README.md`
       (instructions in `docs/screenshots/README.md`).
 - [x] Fill the "Before and after" table in both READMEs with the real numbers.

@@ -66,14 +66,12 @@ Numbers from `bash tests/e2e/run.sh` against the weak test container, 2026-12-23
 | Step | Score | Failing checks |
 |---|---|---|
 | Before | 49 | 10 |
-| After the playbook | 49 | 5 |
-| After also removing the extra UID 0 account by hand | 86 | 4 |
+| After the playbook | 49 | 1 |
+| After also removing the extra UID 0 account by hand | 100 | 0 |
 
 The score stays at 49 after the playbook because a failing critical check caps it there, and
-the playbook never deletes accounts. The four checks still failing at the end are SSH settings:
-the playbook writes `10-blindagem.conf`, but this container already has a `00-weak.conf`, and
-OpenSSH keeps the first value it reads. The numbers move with the updates pending in the base
-image.
+the playbook never deletes accounts. The numbers move with the updates pending in the base
+image, which the playbook only installs when asked to (`--tags updates.pending`).
 
 ## Architecture
 
@@ -125,7 +123,7 @@ See [blindagem.yaml.example](blindagem.yaml.example).
 
 ```bash
 pytest -m "not docker"    # unit tests against the fake rootfs, ~1s
-pytest -m docker          # audits the weak and hardened containers
+pytest -m docker          # audits and fixes real containers (needs Docker and Ansible)
 bash tests/e2e/run.sh     # audit -> apply the playbook -> audit again, score must rise
 ```
 

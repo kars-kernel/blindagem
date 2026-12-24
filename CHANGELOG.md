@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/1.1.0/) and the project
 uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **SSH fixes had no effect when another drop-in came first.** The playbook wrote
+  `10-blindagem.conf` and reported success, but sshd keeps the first value it reads. It now
+  writes `00-blindagem.conf`, asks `sshd -T` for the result, and fails naming the file and line
+  in the way. Exceptions made by `Match` blocks are listed.
+- **The lock-out guard accepted a key that was about to stop working.** With a key only for
+  root, the playbook disabled passwords and root login and left nobody able to log in. The
+  guard now needs a usable key for an account that can still log in afterwards.
+- `blindagem.pyz` crashed on start when built with `typer` 0.29 or later.
+
+### Changed
+
+- Applying a new playbook moves the settings in force from `10-blindagem.conf` to the new file
+  and removes the old one. A file with lines added by hand is left in place and reported.
+- `blindagem_authorized_keys` still points the guard at another key file, but that file must
+  now contain a key.
+
 ## [1.0.0] — 2026-09-16
 
 First complete release: audit, report, remediate.
