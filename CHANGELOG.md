@@ -15,6 +15,12 @@ uses [semantic versioning](https://semver.org/).
 - **The lock-out guard accepted a key that was about to stop working.** With a key only for
   root, the playbook disabled passwords and root login and left nobody able to log in. The
   guard now needs a usable key for an account that can still log in afterwards.
+- **`blindagem.pyz` could not find its own files.** `fix` wrote a playbook with 0 tasks and
+  listed every finding as manual work, `audit --html` crashed, and `explain` said that no
+  check had an automated fix. The `blindagem-1.0.0.pyz` of the 1.0.0 release has this problem;
+  the pip install does not.
+- `fix` and `explain` now stop with exit code 2 when the remediation files are missing, instead
+  of reporting that nothing can be automated.
 - `blindagem.pyz` crashed on start when built with `typer` 0.29 or later.
 
 ### Changed

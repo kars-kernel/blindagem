@@ -123,7 +123,8 @@ Modelo completo em [blindagem.yaml.example](blindagem.yaml.example).
 ## Testes
 
 ```bash
-pytest -m "not docker"    # unitários com rootfs falso, ~1s
+pytest -m "not docker and not pyz"    # unitários com rootfs falso, ~1s
+pytest -m pyz             # monta o blindagem.pyz e compara com o pacote
 pytest -m docker          # audita e corrige containers reais (precisa de Docker e Ansible)
 bash tests/e2e/run.sh     # audita -> aplica o playbook -> audita de novo, a nota tem que subir
 ```

@@ -122,7 +122,8 @@ See [blindagem.yaml.example](blindagem.yaml.example).
 ## Testing
 
 ```bash
-pytest -m "not docker"    # unit tests against the fake rootfs, ~1s
+pytest -m "not docker and not pyz"    # unit tests against the fake rootfs, ~1s
+pytest -m pyz             # builds blindagem.pyz and compares it with the package
 pytest -m docker          # audits and fixes real containers (needs Docker and Ansible)
 bash tests/e2e/run.sh     # audit -> apply the playbook -> audit again, score must rise
 ```

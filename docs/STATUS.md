@@ -15,11 +15,11 @@ Verified locally on 2026-12-23 with Python 3.11 and 3.12. On `main`, every CI jo
 |---|---|
 | `ruff check` / `ruff format --check` | passing |
 | `mypy src` | passing |
-| `pytest -m "not docker"` | 157 passing, 93% coverage |
+| `pytest -m "not docker and not pyz"` | 161 passing, 93% coverage |
 | `pytest -m docker` (audits, plus the SSH fixes against a real sshd) | 30 passing |
 | `ansible-lint` on the generated playbook | passing, profile `production` |
 | `ansible-playbook --syntax-check` | passing |
-| `blindagem.pyz` build and run | passing |
+| `blindagem.pyz` build, and `pytest -m pyz` | 3 passing |
 | `tests/e2e/run.sh` | passing after the fix below |
 
 ## Fixed: the end-to-end run
@@ -63,17 +63,22 @@ Known limits:
   key holder may use sudo.
 - The containers have no service manager, so the real `Restart ssh` is not exercised.
 
-## Open item: `fix` does nothing in `blindagem.pyz`
+## Fixed: `blindagem.pyz` could not find its own files
 
-`blindagem.pyz fix` reports "0 tasks" and lists every finding as manual work. The task files
-are looked up with `Path(__file__)`, which finds nothing inside a zip. The pip install is not
-affected. CI does not catch it because the job only runs `list-checks`.
+The task files and the HTML template were looked up with `Path(__file__)`, which finds nothing
+inside a zip. `fix` wrote a playbook with 0 tasks and exit 0, `audit --html` crashed, and
+`explain` said that nothing had an automated fix. Confirmed on 2026-12-23 in the released
+`blindagem-1.0.0.pyz` (sha256 `a7cd2c58...`), with Python 3.12 and 3.14.
+
+They are now read with `importlib.resources`, and finding no task files is an error. The `pyz`
+job in CI used to run only `list-checks`; it now also generates a playbook and an HTML report,
+and `tests/test_pyz.py` compares both with what the installed package produces.
 
 ## To do before showing this to anyone
 
 - [ ] Push `fix/ci-e2e` and confirm the end-to-end job is green in CI.
-- [ ] Make `fix` work from `blindagem.pyz` (above), then publish a release: v1.0.0 has both SSH
-      problems.
+- [ ] Publish a new release: v1.0.0 has both SSH problems, and its `blindagem.pyz` cannot
+      generate fixes or HTML reports.
 - [ ] Record `docs/screenshots/demo.gif` and uncomment the image line in `README.md`
       (instructions in `docs/screenshots/README.md`).
 - [x] Fill the "Before and after" table in both READMEs with the real numbers.
