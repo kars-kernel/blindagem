@@ -18,6 +18,7 @@ uses [semantic versioning](https://semver.org/).
 - `ssh.password_auth` passed while PAM still asked for a password through keyboard-interactive,
   `ssh.root_login` did not see `Match User root`, and `ssh.config_perms` ignored
   `sshd_config.d`. A host that passed with 1.0.0 may now fail.
+- `-e skip_service_restart=false` skipped the restarts, because Ansible passes `false` as text.
 - The firewall fix only opened the port Ansible connects to. It now opens every port sshd
   listens on.
 - **`blindagem.pyz` could not find its own files.** `fix` wrote a playbook with 0 tasks and

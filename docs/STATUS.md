@@ -15,8 +15,8 @@ Verified locally on 2026-12-24 with Python 3.11 and 3.12. On `main`, every CI jo
 |---|---|
 | `ruff check` / `ruff format --check` | passing |
 | `mypy src` | passing |
-| `pytest -m "not docker and not pyz"` | 168 passing, 93% coverage |
-| `pytest -m docker` (audits, plus the SSH fixes against a real sshd) | 58 passing |
+| `pytest -m "not docker and not pyz"` | 170 passing, 93% coverage |
+| `pytest -m docker` (audits, plus the SSH fixes against a real sshd) | 74 passing |
 | `ansible-lint` on the generated playbook | passing, profile `production` |
 | `ansible-playbook --syntax-check` | passing |
 | `blindagem.pyz` build, and `pytest -m pyz` | 3 passing |
@@ -56,8 +56,11 @@ pending changes with its restart, and could not undo anything once the connectio
 
 Now the playbook has to run as a regular user with a key and sudo, and proves it with a new
 connection. The SSH fixes are one task on the server that undoes its own change.
-`tests/test_docker_ssh.py` holds 49 cases over real SSH connections, 41 of which failed on
-`0c9af05`. They include sshd under systemd, as a service and by socket, on Ubuntu 24.04. The
+`5d0dd6c` still skipped that proof with `--skip-tags net` or `-e blindagem_allow_lockout=false`,
+and took a server without `pgrep` for one without sshd.
+
+`tests/test_docker_ssh.py` holds 65 cases over real SSH connections. Of the first 49, 41 failed
+on `0c9af05`. They include sshd under systemd, as a service and by socket, on Ubuntu 24.04. The
 playbook was also applied by hand to Debian 11 and AlmaLinux 9 containers (on AlmaLinux without
 the restart).
 

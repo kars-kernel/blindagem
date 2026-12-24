@@ -35,8 +35,8 @@ Ou copie um arquivo só para o servidor: baixe o `blindagem.pyz` da última rele
   por servidor seguro.
 - **`explain <id>`** para cada verificação: o que olha, por que importa, como corrigir.
 - **Relatório HTML autocontido** — um arquivo, sem rede, abre em qualquer lugar.
-- **`fix -o fix.yml`** monta um playbook Ansible só com o que falhou, com tags por
-  verificação e por categoria, e proteções que se recusam a trancar você para fora.
+- **`fix -o fix.yml`** monta um playbook Ansible só com o que falhou, com tags por categoria
+  e, exceto em SSH, por verificação, e proteções que se recusam a trancar você para fora.
 - **`--root /mnt/imagem`** audita uma imagem montada ou um backup, offline.
 - **`--fail-under 70`** sai com código diferente de zero, para usar como etapa de pipeline.
 - **`--compare antigo.json`** mostra o que melhorou e o que piorou desde a última execução.
@@ -70,6 +70,9 @@ imagem base, que o playbook só instala quando pedido (`--tags updates.pending`)
 
 ## Aplicando as correções
 
+Antes, abra uma segunda sessão SSH no servidor e deixe-a aberta até conferir que você ainda
+consegue entrar.
+
 ```bash
 ansible-playbook -i meuservidor, -u alice fix.yml --check --diff
 ansible-playbook -i meuservidor, -u alice fix.yml
@@ -97,8 +100,11 @@ ficam mesmo se o resto falhar.
 Ele se recusa a começar quando:
 
 - algum arquivo de `/etc/ssh` mudou depois que o sshd iniciou. O reinício ativaria essa mudança
-  também, então reinicie o sshd você mesmo e confira se ainda consegue entrar;
-- há mais de um sshd rodando;
+  também, então reinicie o sshd você mesmo e confira se ainda consegue entrar. Só a data de
+  modificação é comparada: um arquivo que mantém uma data antiga (`cp -p`, `rsync -a`) passa
+  despercebido;
+- há mais de um sshd rodando. Muitas conexões chegando no mesmo instante podem parecer isso: rode
+  de novo;
 - o login exige um segundo fator por keyboard-interactive. Deixe `ssh.password_auth` de fora, com
   `--skip`, para aplicar o resto.
 
@@ -114,6 +120,9 @@ O que não está coberto:
 - O playbook entra de novo depois do reinício. Se só isso falhar, as mudanças ficam: use a sessão
   que está aberta para apagar o `00-blindagem.conf` e reiniciar o sshd. Portas fechadas no
   firewall também não são desfeitas.
+- Se nenhum sshd voltar, o playbook avisa: "NO SSHD IS RUNNING". Com a multiplexação do SSH e o
+  pipelining desligados, o Ansible precisa de uma conexão nova para entregar essa mensagem, e só
+  aparece `UNREACHABLE`. Por padrão a multiplexação fica ligada.
 - Opções na linha de comando do sshd (`sshd -o ...`) vencem qualquer arquivo, e nem a auditoria
   nem o playbook as enxergam. Mudanças em arquivos incluídos de fora de `/etc/ssh` passam
   despercebidas.

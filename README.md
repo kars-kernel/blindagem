@@ -52,8 +52,8 @@ Or copy a single file to the server: download `blindagem.pyz` from the latest re
 - **A score with its coverage**, so 95 out of 3 evaluated checks cannot pass for a clean server.
 - **`explain <id>`** for every check: what it looks at, why it matters, how to fix it.
 - **Self-contained HTML report** — one file, no network, opens anywhere.
-- **`fix -o fix.yml`** builds an Ansible playbook from what actually failed, tagged per check
-  and per category, with guards that refuse to lock you out.
+- **`fix -o fix.yml`** builds an Ansible playbook from what actually failed, tagged per category
+  and, except for SSH, per check, with guards that refuse to lock you out.
 - **`--root /mnt/image`** audits a mounted image or backup offline.
 - **`--fail-under 70`** exits non-zero, so it works as a pipeline gate.
 - **`--compare old.json`** shows what improved and what regressed since the last run.
@@ -74,6 +74,9 @@ the playbook never deletes accounts. The numbers move with the updates pending i
 image, which the playbook only installs when asked to (`--tags updates.pending`).
 
 ## Applying the fixes
+
+First open a second SSH session to the server and leave it open until you have checked that you
+can still log in.
 
 ```bash
 blindagem fix -o fix.yml                              # everything that failed
@@ -104,8 +107,10 @@ this: it is a separate task that runs before, and the permissions it sets on `ss
 It refuses to start when:
 
 - a file in `/etc/ssh` changed after sshd started. A restart would activate that change too, so
-  restart sshd yourself and check that you can still log in;
-- more than one sshd is running;
+  restart sshd yourself and check that you can still log in. Only modification times are
+  compared: a file that keeps an old one (`cp -p`, `rsync -a`) goes unnoticed;
+- more than one sshd is running. Many connections coming in at the same moment can look like
+  that: run it again;
 - logins need a second factor through keyboard-interactive. Leave out `ssh.password_auth`, with
   `--skip`, to apply the rest.
 
@@ -121,6 +126,9 @@ What it does not cover:
 - The playbook logs in again after the restart. If only that fails, the settings stay: use the
   session you have open to delete `00-blindagem.conf` and restart sshd. Closed ports in the
   firewall are not undone either.
+- If no sshd comes back, the playbook says so: "NO SSHD IS RUNNING". With both SSH multiplexing
+  and pipelining turned off, Ansible needs a new connection to deliver that message, so all you
+  see is `UNREACHABLE`. By default multiplexing is on.
 - Options on the sshd command line (`sshd -o ...`) win over every file, and neither the audit nor
   the playbook sees them. Changes to included files outside `/etc/ssh` are not noticed.
 - `Match` blocks are checked for root and for the account you connect with. The others are
