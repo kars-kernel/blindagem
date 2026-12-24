@@ -21,7 +21,7 @@
 | `services.auditd` | The audit daemon is running | services | medium | no | CIS Linux Benchmark 4.1 (system accounting) |
 | `services.fail2ban` | Brute-force protection when passwords are accepted | services | low | no | CIS Linux Benchmark 5.2 (SSH server configuration) |
 | `services.legacy` | No legacy remote-access services are running | services | high | no | CIS Linux Benchmark 2.1 (server services) |
-| `ssh.config_perms` | sshd_config is only writable by root | ssh | medium | no | CIS Linux Benchmark 5.2 (SSH server configuration) |
+| `ssh.config_perms` | The SSH configuration is only writable by root | ssh | medium | no | CIS Linux Benchmark 5.2 (SSH server configuration) |
 | `ssh.empty_passwords` | SSH rejects accounts with empty passwords | ssh | critical | no | CIS Linux Benchmark 5.2 (SSH server configuration) |
 | `ssh.max_auth_tries` | SSH limits authentication attempts per connection | ssh | low | no | CIS Linux Benchmark 5.2 (SSH server configuration) |
 | `ssh.password_auth` | SSH requires keys instead of passwords | ssh | medium | no | CIS Linux Benchmark 5.2 (SSH server configuration) |
