@@ -110,7 +110,7 @@ def _build(make_host, *only: str) -> str:
     return ansible.build(run(make_host(), only=list(only)))[0]
 
 
-ACCESS_CHECK = "Refuse to lock the administrator out"
+ACCESS_CHECK = "Check that you can do without root and password logins"
 SSH_BLOCK = "Harden the SSH configuration, all or nothing"
 
 

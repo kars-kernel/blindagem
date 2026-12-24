@@ -335,12 +335,12 @@ def fix(
     console.print(
         "\n[dim]Review it first:[/dim]\n"
         + (
-            "  add -e blindagem_admin_user=<name>: a regular user with an SSH key and sudo\n"
+            "  <user> has to be a regular user who logs in with an SSH key and has sudo\n"
             if ansible.LOCKOUT_RISKY.intersection(automated)
             else ""
         )
-        + f"  ansible-playbook -i <host>, {path} --check --diff\n"
-        f"  ansible-playbook -i <host>, {path} --tags ssh,kernel"
+        + f"  ansible-playbook -i <host>, -u <user> {path} --check --diff\n"
+        f"  ansible-playbook -i <host>, -u <user> {path} --tags ssh,kernel"
     )
 
 

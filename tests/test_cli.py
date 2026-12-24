@@ -162,11 +162,11 @@ def test_fix_rejects_an_unknown_check_id(rootfs, tmp_path, option):
     assert "ssh.rootlogin" in result.output
 
 
-def test_fix_says_when_an_administrator_has_to_be_named(rootfs, tmp_path):
+def test_fix_says_when_it_matters_how_you_connect(rootfs, tmp_path):
     def output(check_id: str) -> str:
         (rootfs / "etc/ssh/sshd_config").write_text("PermitRootLogin yes\nX11Forwarding yes\n")
         args = ["fix", "--root", str(rootfs), "--only", check_id, "-o", str(tmp_path / "fix.yml")]
         return runner.invoke(app, args).output
 
-    assert "blindagem_admin_user" in output("ssh.root_login")
-    assert "blindagem_admin_user" not in output("ssh.x11_forwarding")
+    assert "logs in with an SSH key" in output("ssh.root_login")
+    assert "logs in with an SSH key" not in output("ssh.x11_forwarding")

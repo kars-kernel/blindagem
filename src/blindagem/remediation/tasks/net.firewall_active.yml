@@ -19,7 +19,7 @@
     proto: tcp
   # The last one is the port of this very session, whatever the configuration says.
   loop: "{{ (blindagem_listen.stdout | regex_findall('(?m)^(?:port |listenaddress .*:)([0-9]+)$')
-    + blindagem_session.stdout.split()[3:4]) | unique }}"
+    + (blindagem_login.stdout | default('') | split)[5:]) | unique }}"
   when: ansible_os_family == "Debian"
   tags: [net.firewall_active, net]
 
