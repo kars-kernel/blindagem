@@ -15,8 +15,8 @@ Verified locally on 2026-12-24 with Python 3.11 and 3.12. On `main`, every CI jo
 |---|---|
 | `ruff check` / `ruff format --check` | passing |
 | `mypy src` | passing |
-| `pytest -m "not docker and not pyz"` | 161 passing, 93% coverage |
-| `pytest -m docker` (audits, plus the SSH fixes against a real sshd) | 30 passing |
+| `pytest -m "not docker and not pyz"` | 165 passing, 93% coverage |
+| `pytest -m docker` (audits, plus the SSH fixes against a real sshd) | 64 passing |
 | `ansible-lint` on the generated playbook | passing, profile `production` |
 | `ansible-playbook --syntax-check` | passing |
 | `blindagem.pyz` build, and `pytest -m pyz` | 3 passing |
