@@ -34,7 +34,7 @@ No check touches the filesystem or runs a command directly. Everything goes thro
 | `config.py` | `blindagem.yaml`: profile, accepted exceptions, SUID allowlist. |
 | `checks/` | One module per category. Each check is a function plus its metadata. |
 | `report/` | JSON (machine-readable, the input for `--compare`) and HTML (for humans). |
-| `remediation/` | One Ansible task file per fixable check (`tasks/`), assembled into a playbook. The SSH fixes are one block with a rollback, and the login that proves you can do without root and passwords comes first (both in `parts/`). |
+| `remediation/` | One Ansible task file per fixable check (`tasks/`), assembled into a playbook. The SSH fixes are one task that undoes its own change, and the login that proves you can do without root and passwords comes first (both in `parts/`). |
 
 ## Adding a check
 

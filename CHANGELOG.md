@@ -10,8 +10,8 @@ uses [semantic versioning](https://semver.org/).
 
 - **SSH fixes had no effect when another drop-in came first.** The playbook wrote
   `10-blindagem.conf` and reported success, but sshd keeps the first value it reads. The SSH
-  fixes are now one block that writes `00-blindagem.conf`, checks `sshd -T`, restarts sshd, logs
-  in again, and restores `/etc/ssh` if anything fails.
+  fixes are now one task that writes `00-blindagem.conf`, checks `sshd -T`, restarts sshd, and
+  puts that file back if one of those steps fails.
 - **The playbook could lock everybody out.** With a key only for root, it disabled passwords and
   root login. It now has to run over SSH, with a key, as a regular user who has sudo, and logs in
   once more to prove it before changing anything. `blindagem_authorized_keys` has no effect.

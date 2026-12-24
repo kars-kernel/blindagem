@@ -78,29 +78,49 @@ ansible-playbook -i meuservidor, -u alice fix.yml
 `alice` precisa ser um usuário comum que entra com chave SSH e tem sudo. Quando o playbook vai
 desativar o login de root ou por senha, ou ligar o firewall, ele primeiro entra de novo usando só
 a chave. Se funcionar, você não depende do que ele vai fechar. Se você conectar como root, com
-senha ou sem SSH, ele para antes de alterar qualquer coisa. Com acesso de console dá para pular
-essa checagem: `-e blindagem_allow_lockout=true`.
+senha ou sem SSH, ele para antes de alterar qualquer coisa. Use a sua chave pessoal e permanente,
+do lugar de onde você administra o servidor: é isso que fica provado. Com acesso de console dá
+para pular essa checagem: `-e blindagem_allow_lockout=true`.
 
-As correções de SSH formam um bloco só: ele testa os valores novos, grava
-`/etc/ssh/sshd_config.d/00-blindagem.conf`, confere o resultado com `sshd -T`, reinicia o sshd e
-entra de novo. Se um passo falhar, `/etc/ssh` volta ao que era. Por isso elas não podem ser
-escolhidas com `--tags ssh.root_login`; escolha ao gerar o playbook. `--tags ssh` funciona.
+As correções de SSH são uma tarefa só, que roda no servidor:
+
+1. Testa os valores novos com `sshd -T -o ...`, sem gravar nada.
+2. Grava `/etc/ssh/sshd_config.d/00-blindagem.conf` e confere o que o sshd usaria com todos os
+   arquivos no lugar.
+3. Reinicia o sshd e confere se um daemon novo assumiu.
+
+Se o passo 2 ou 3 falhar, esse arquivo volta ao que era, mesmo que a conexão caia no meio. É o
+único arquivo que esses passos alteram. A correção de `ssh.config_perms` não faz parte disso: é
+outra tarefa, que roda antes, e as permissões que ela ajusta em `sshd_config` e `sshd_config.d`
+ficam mesmo se o resto falhar.
+
+Ele se recusa a começar quando:
+
+- algum arquivo de `/etc/ssh` mudou depois que o sshd iniciou. O reinício ativaria essa mudança
+  também, então reinicie o sshd você mesmo e confira se ainda consegue entrar;
+- há mais de um sshd rodando;
+- o login exige um segundo fator por keyboard-interactive. Deixe `ssh.password_auth` de fora, com
+  `--skip`, para aplicar o resto.
+
+`--check` só cobre o passo 1: se outro arquivo vence o novo, isso só aparece na execução real. As
+correções de SSH não podem ser escolhidas com `--tags ssh.root_login`; escolha ao gerar o
+playbook. `--tags ssh` funciona.
 
 O que não está coberto:
 
+- A conexão prova que você entra agora, de onde está. Chave com `from=` ou `expiry-time=`,
+  certificado de curta duração e chave de conta de automação também passam, assim como uma conta
+  que expira amanhã.
+- O playbook entra de novo depois do reinício. Se só isso falhar, as mudanças ficam: use a sessão
+  que está aberta para apagar o `00-blindagem.conf` e reiniciar o sshd. Portas fechadas no
+  firewall também não são desfeitas.
 - Opções na linha de comando do sshd (`sshd -o ...`) vencem qualquer arquivo, e nem a auditoria
-  nem o playbook as enxergam.
+  nem o playbook as enxergam. Mudanças em arquivos incluídos de fora de `/etc/ssh` passam
+  despercebidas.
 - Blocos `Match` são conferidos para root e para a conta usada na conexão. Os outros são
   listados, não avaliados.
-- A conexão prova que você entra hoje, de onde está. Conta, senha ou chave que expira amanhã, ou
-  chave que só vale deste endereço (`from=`), também passam.
-- Desfazer as mudanças depois de um login que falhou usa a conexão que o Ansible já tem aberta.
-  Se você desligou o `ControlPersist`, ela não existe, e a cópia fica no diretório em `/tmp` que
-  o playbook mostra. Portas fechadas no firewall não são desfeitas.
-- Se o login exige um segundo fator por keyboard-interactive, `ssh.password_auth` não pode ser
-  aplicada: o playbook avisa e não altera nada. Deixe-a de fora com `--skip`.
-- O reinício é testado pelo script de init, em containers Debian e Ubuntu. O reinício pelo
-  systemd e o sshd iniciado por socket do systemd não foram testados.
+- Testado com script de init (Debian) e com systemd, como serviço e por socket (Ubuntu 24.04). No
+  AlmaLinux 9, só sem o reinício.
 
 ## Como está organizado
 

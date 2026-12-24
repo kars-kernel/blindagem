@@ -15,8 +15,8 @@ Verified locally on 2026-12-24 with Python 3.11 and 3.12. On `main`, every CI jo
 |---|---|
 | `ruff check` / `ruff format --check` | passing |
 | `mypy src` | passing |
-| `pytest -m "not docker and not pyz"` | 165 passing, 93% coverage |
-| `pytest -m docker` (audits, plus the SSH fixes against a real sshd) | 47 passing |
+| `pytest -m "not docker and not pyz"` | 168 passing, 93% coverage |
+| `pytest -m docker` (audits, plus the SSH fixes against a real sshd) | 58 passing |
 | `ansible-lint` on the generated playbook | passing, profile `production` |
 | `ansible-playbook --syntax-check` | passing |
 | `blindagem.pyz` build, and `pytest -m pyz` | 3 passing |
@@ -50,13 +50,15 @@ Applying the v1.0.0 playbook to the weak container ended with exit 0 while `sshd
 answered `permitrootlogin yes`: `00-weak.conf` sorts before `10-blindagem.conf`. Where the
 settings did take effect, a server whose only key belonged to root was left with no way in.
 
-A first fix on this branch (`0c9af05`) was reviewed and replaced: it could leave a configuration
-sshd refuses to start with, and approved administrators who could not log in. The SSH fixes are
-now one block with a rollback. The playbook no longer predicts who can log in: it has to run as
-a regular user with a key and sudo, and proves it with a new connection before and after.
-`tests/test_docker_ssh.py` holds 38 cases over real SSH connections, 30 of which fail on
-`0c9af05`. The playbook was also applied by hand over SSH to Debian 11, Ubuntu 24.04 and
-AlmaLinux 9 containers (on AlmaLinux without the restart, which needs systemd).
+Two fixes on this branch were reviewed and replaced. `0c9af05` could leave a configuration sshd
+refuses to start with, and approved administrators who could not log in. `d99b73d` could activate
+pending changes with its restart, and could not undo anything once the connection was lost.
+
+Now the playbook has to run as a regular user with a key and sudo, and proves it with a new
+connection. The SSH fixes are one task on the server that undoes its own change.
+`tests/test_docker_ssh.py` holds 49 cases over real SSH connections, 41 of which failed on
+`0c9af05`. They include sshd under systemd, as a service and by socket, on Ubuntu 24.04. The playbook was also applied by hand to Debian 11 and AlmaLinux 9
+containers (on AlmaLinux without the restart).
 
 The limits are in the README, under "Applying the fixes".
 

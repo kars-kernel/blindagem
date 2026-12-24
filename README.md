@@ -85,30 +85,48 @@ ansible-playbook -i myserver, -u alice fix.yml
 `alice` has to be a regular user who logs in with an SSH key and has sudo. When the playbook is
 about to disable root or password logins, or turn on the firewall, it first logs in once more
 with nothing but the key. If that works, you do not need what it is about to close. If you
-connect as root, with a password or without SSH, it stops before changing anything. With console
-access you can skip this: `-e blindagem_allow_lockout=true`.
+connect as root, with a password or without SSH, it stops before changing anything. Use your own
+permanent key, from the place you administer the server from: that is what gets proven. With
+console access you can skip this: `-e blindagem_allow_lockout=true`.
 
-The SSH fixes are a single block: it tries the new settings, writes
-`/etc/ssh/sshd_config.d/00-blindagem.conf`, checks the result with `sshd -T`, restarts sshd and
-logs in again. If any step fails, `/etc/ssh` goes back to what it was. For that reason they cannot
-be picked with `--tags ssh.root_login`; choose them when generating the playbook. `--tags ssh`
-works.
+The SSH fixes are one task that runs on the server:
+
+1. It tries the new settings with `sshd -T -o ...`, without writing anything.
+2. It writes `/etc/ssh/sshd_config.d/00-blindagem.conf` and checks what sshd would use with all
+   the files in place.
+3. It restarts sshd and checks that a new daemon took over.
+
+If step 2 or 3 fails, that file goes back to what it was, even if the connection is lost in the
+middle. It is the only file these steps change. The fix for `ssh.config_perms` is not part of
+this: it is a separate task that runs before, and the permissions it sets on `sshd_config` and
+`sshd_config.d` stay even if the rest fails.
+
+It refuses to start when:
+
+- a file in `/etc/ssh` changed after sshd started. A restart would activate that change too, so
+  restart sshd yourself and check that you can still log in;
+- more than one sshd is running;
+- logins need a second factor through keyboard-interactive. Leave out `ssh.password_auth`, with
+  `--skip`, to apply the rest.
+
+`--check` only covers step 1: whether another file wins over the new one shows in the real run.
+SSH fixes cannot be picked with `--tags ssh.root_login`; choose them when generating the
+playbook. `--tags ssh` works.
 
 What it does not cover:
 
-- Options given on the sshd command line (`sshd -o ...`) win over every file, and neither the
-  audit nor the playbook sees them.
+- The login proves that you get in now, from where you are. A key with `from=` or
+  `expiry-time=`, a short-lived certificate or the key of an automation account passes too, and
+  so does an account that expires tomorrow.
+- The playbook logs in again after the restart. If only that fails, the settings stay: use the
+  session you have open to delete `00-blindagem.conf` and restart sshd. Closed ports in the
+  firewall are not undone either.
+- Options on the sshd command line (`sshd -o ...`) win over every file, and neither the audit nor
+  the playbook sees them. Changes to included files outside `/etc/ssh` are not noticed.
 - `Match` blocks are checked for root and for the account you connect with. The others are
   listed, not judged.
-- The login proves that you get in today, from where you are. An account, password or key that
-  expires tomorrow, or a key only valid from this address (`from=`), passes too.
-- Putting the configuration back after a failed login uses the connection Ansible already has
-  open. If you turned `ControlPersist` off, there is none, and the copy stays in the directory
-  under `/tmp` that the playbook prints. Closed ports in the firewall are not undone.
-- If logins need a second factor through keyboard-interactive, `ssh.password_auth` cannot be
-  applied: the playbook says so and changes nothing. Leave it out with `--skip`.
-- The restart is tested through the init script, in Debian and Ubuntu containers. Restarting
-  through systemd, and sshd started by a systemd socket, are not tested.
+- Tested with an init script (Debian) and with systemd, both as a service and through a socket
+  (Ubuntu 24.04). On AlmaLinux 9 only without the restart.
 
 ## Architecture
 
