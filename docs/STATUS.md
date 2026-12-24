@@ -38,6 +38,12 @@ before: ['updates.pending']", and the base published on 2026-12-23 passes.
 `run.sh` now refreshes the lists before the first audit. The assertions did not change. Both
 bases pass locally; **CI has not run on this branch yet**, because it has not been pushed.
 
+## Fixed: the single-file build
+
+This job was green in September but would have failed on the next push. `typer` 0.29.0, released
+2026-11-09, depends on `pydantic`, and its C extension cannot be imported from inside a zip, so
+`blindagem.pyz` crashed on start. `typer` is now capped below 0.29.
+
 ## Open item: SSH fixes can have no effect
 
 The playbook writes its settings to `sshd_config.d/10-blindagem.conf`. OpenSSH keeps the first
