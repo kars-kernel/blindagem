@@ -121,7 +121,7 @@ def _setting_check(
             "Admins should log in as themselves and escalate with sudo."
         ),
         remediation=(
-            "Set 'PermitRootLogin no' in /etc/ssh/sshd_config.d/10-blindagem.conf, "
+            "Set 'PermitRootLogin no' in /etc/ssh/sshd_config.d/00-blindagem.conf, "
             "then reload sshd."
         ),
         reference="CIS Linux Benchmark 5.2 (SSH server configuration)",

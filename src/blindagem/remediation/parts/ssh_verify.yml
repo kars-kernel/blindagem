@@ -1,0 +1,70 @@
+# The first value sshd reads wins, so another file can still beat the drop-in. Ask
+# sshd itself. At debug level 3 it also names every file and line it takes a value from.
+- name: Read the SSH configuration sshd uses now
+  ansible.builtin.command: /usr/sbin/sshd -T -ddd
+  register: blindagem_sshd_after
+  changed_when: false
+  when: not ansible_check_mode
+  tags: @tags@
+
+- name: Read the settings this playbook wrote
+  ansible.builtin.slurp:
+    src: @drop_in@
+  register: blindagem_drop_in
+  when: not ansible_check_mode
+  tags: @tags@
+
+- name: Refuse to report success while sshd uses another value
+  ansible.builtin.assert:
+    that: item | lower in blindagem_sshd_after.stdout_lines
+    quiet: true
+    fail_msg: >-
+      '{{ item }}' is written in @drop_in@ but has no
+      effect. Lines that also set it, in the order sshd reads them:
+      {{ blindagem_sshd_after.stderr_lines
+         | select('search', '(?i) setting ' ~ (item.split() | first) ~ ' ')
+         | reject('search', 'blindagem\.conf:')
+         | map('regex_replace', '^debug\d: ', '') | unique | join('; ') }}.
+      The first one wins, and a 'Match all' block wins over everything. Change the one in
+      the way and run the playbook again. blindagem does not edit drop-ins it did not
+      create, and sshd was not restarted.
+  loop: @settings@
+  when:
+    - not ansible_check_mode
+    - item in (blindagem_drop_in.content | b64decode).splitlines()
+  tags: @tags@
+
+# sshd -T reads the files, not the running daemon. A run that stopped at the check above
+# never restarted sshd, and the next one may find no file left to change.
+- name: Restart sshd if it started before the last configuration change
+  ansible.builtin.shell: |
+    if [ -f /run/sshd.pid ]; then
+      find /etc/ssh/sshd_config /etc/ssh/sshd_config.d -newer /run/sshd.pid
+    fi
+  register: blindagem_newer
+  changed_when: blindagem_newer.stdout | length > 0
+  notify: Restart ssh
+  when: not ansible_check_mode
+  tags: @tags@
+
+# sshd -T answers for a connection no Match block applies to. A scoped exception may be
+# deliberate, so it is shown instead of failing the play.
+- name: Look for Match blocks that set the same keywords
+  ansible.builtin.shell: |
+    awk 'FNR == 1 { scoped = 0 }
+      tolower($1) == "match" { scoped = 1; next }
+      scoped && index(" @keywords@ ", " " tolower($1) " ") {
+        print FILENAME ":" FNR ": " $0
+      }' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf
+  register: blindagem_match
+  changed_when: false
+  when: not ansible_check_mode
+  tags: @tags@
+
+- name: Point out the exceptions made by Match blocks
+  ansible.builtin.debug:
+    msg: "Some connections still get their own value: {{ blindagem_match.stdout_lines | join('; ') }}"
+  when:
+    - not ansible_check_mode
+    - blindagem_match.stdout | length > 0
+  tags: @tags@

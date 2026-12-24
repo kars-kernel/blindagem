@@ -36,7 +36,7 @@ Issues = "https://github.com/kars-kernel/blindagem/issues"
 blindagem = "blindagem.cli:app"
 
 [tool.setuptools.package-data]
-blindagem = ["remediation/tasks/*.yml", "report/templates/*"]
+blindagem = ["remediation/tasks/*.yml", "remediation/parts/*.yml", "report/templates/*"]
 
 [tool.pytest.ini_options]
 markers = ["docker: requires Docker and the test images"]

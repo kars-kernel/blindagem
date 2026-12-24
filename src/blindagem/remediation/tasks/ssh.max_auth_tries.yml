@@ -1,6 +1,6 @@
 - name: Limit SSH authentication attempts per connection
   ansible.builtin.lineinfile:
-    path: /etc/ssh/sshd_config.d/10-blindagem.conf
+    path: /etc/ssh/sshd_config.d/00-blindagem.conf
     regexp: '^\s*MaxAuthTries\b'
     line: MaxAuthTries 4
     create: true

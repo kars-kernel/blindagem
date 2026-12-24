@@ -1,6 +1,6 @@
 - name: Disable SSH X11 forwarding
   ansible.builtin.lineinfile:
-    path: /etc/ssh/sshd_config.d/10-blindagem.conf
+    path: /etc/ssh/sshd_config.d/00-blindagem.conf
     regexp: '^\s*X11Forwarding\b'
     line: X11Forwarding no
     create: true

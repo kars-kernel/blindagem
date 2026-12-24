@@ -23,7 +23,7 @@ def test_playbook_only_contains_failing_checks(rootfs, make_host):
     playbook, automated, _manual = ansible.build(report)
     assert automated == ["ssh.root_login"]
     assert "PermitRootLogin no" in playbook
-    assert "X11Forwarding" not in playbook
+    assert "X11Forwarding no" not in playbook
 
 
 def test_every_task_carries_its_check_id_and_category_tags(rootfs, make_host):
@@ -133,3 +133,45 @@ def test_task_files_all_use_capitalised_names():
     for path in sorted(ansible.TASKS_DIR.glob("*.yml")):
         for task in yaml.safe_load(path.read_text()):
             assert task["name"][0].isupper(), f"{path.name}: '{task['name']}'"
+
+
+def _ssh_playbook(rootfs, make_host, *only: str) -> list[dict]:
+    (rootfs / "etc/ssh/sshd_config").write_text(
+        "PermitRootLogin yes\nPasswordAuthentication yes\nX11Forwarding yes\n"
+    )
+    playbook, _automated, _manual = ansible.build(run(make_host(), only=list(only)))
+    return yaml.safe_load(playbook)[0]["tasks"]
+
+
+def test_ssh_settings_are_verified_after_the_last_one_is_written(rootfs, make_host):
+    tasks = _ssh_playbook(rootfs, make_host, "ssh.root_login", "ssh.x11_forwarding")
+    names = [task["name"] for task in tasks]
+    verify = names.index("Refuse to report success while sshd uses another value")
+    assert verify > names.index("Disable SSH root login")
+    assert verify > names.index("Disable SSH X11 forwarding")
+    assert tasks[verify]["loop"] == ["PermitRootLogin no", "X11Forwarding no"]
+
+
+def test_ssh_support_tasks_run_with_any_of_the_ssh_tags(rootfs, make_host):
+    """'--tags ssh.x11_forwarding' has to verify too, and '--tags kernel' must not."""
+    tasks = _ssh_playbook(rootfs, make_host, "ssh.root_login", "ssh.x11_forwarding")
+    verify = next(t for t in tasks if t["name"].startswith("Refuse to report success"))
+    assert set(verify["tags"]) == {"ssh", "ssh.root_login", "ssh.x11_forwarding"}
+
+
+def test_no_ssh_support_tasks_without_an_ssh_setting(rootfs, make_host):
+    (rootfs / "etc/ssh/sshd_config").chmod(0o644)
+    (rootfs / "proc/sys/kernel/randomize_va_space").write_text("0\n")
+    report = run(make_host(), only=["kernel.aslr", "ssh.config_perms"])
+    playbook, automated, _manual = ansible.build(report)
+    assert sorted(automated) == ["kernel.aslr", "ssh.config_perms"]
+    assert "sshd -T" not in playbook
+
+
+def test_a_root_key_does_not_count_when_root_login_is_being_disabled(rootfs, make_host):
+    def root_counts(*only: str) -> str:
+        guard = _ssh_playbook(rootfs, make_host, *only)[0]
+        return guard["environment"]["BLINDAGEM_ROOT_COUNTS"]
+
+    assert root_counts("ssh.password_auth") == "yes"
+    assert root_counts("ssh.password_auth", "ssh.root_login") == "no"
