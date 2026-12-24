@@ -78,29 +78,35 @@ image, which the playbook only installs when asked to (`--tags updates.pending`)
 ```bash
 blindagem fix -o fix.yml                              # everything that failed
 blindagem fix --skip ssh.x11_forwarding -o fix.yml    # or a selection: --only, --skip, --category
-ansible-playbook -i myserver, fix.yml -e blindagem_admin_user=alice --check --diff
-ansible-playbook -i myserver, fix.yml -e blindagem_admin_user=alice
+ansible-playbook -i myserver, -u alice fix.yml --check --diff
+ansible-playbook -i myserver, -u alice fix.yml
 ```
 
-`blindagem_admin_user` is the account you will log in with afterwards. It is required when the
-playbook disables root or password logins, or turns on the firewall. The playbook stops before
-changing anything unless that account is a regular user with a working shell, an SSH key without
-options such as `command=` or `from=`, and sudo, and `sshd` would let it in. With console access
-you can skip this: `-e blindagem_allow_lockout=true`.
+`alice` has to be a regular user who logs in with an SSH key and has sudo. When the playbook is
+about to disable root or password logins, or turn on the firewall, it first logs in once more
+with nothing but the key. If that works, you do not need what it is about to close. If you
+connect as root, with a password or without SSH, it stops before changing anything. With console
+access you can skip this: `-e blindagem_allow_lockout=true`.
 
 The SSH fixes are a single block: it tries the new settings, writes
-`/etc/ssh/sshd_config.d/00-blindagem.conf`, restarts sshd and checks the result with `sshd -T`.
-If any step fails, `/etc/ssh` goes back to what it was. For that reason they cannot be picked
-with `--tags ssh.root_login`; choose them when generating the playbook. `--tags ssh` works.
+`/etc/ssh/sshd_config.d/00-blindagem.conf`, checks the result with `sshd -T`, restarts sshd and
+logs in again. If any step fails, `/etc/ssh` goes back to what it was. For that reason they cannot
+be picked with `--tags ssh.root_login`; choose them when generating the playbook. `--tags ssh`
+works.
 
 What it does not cover:
 
 - Options given on the sshd command line (`sshd -o ...`) win over every file, and neither the
   audit nor the playbook sees them.
-- `Match` blocks are checked for root and for the administrator. Blocks that apply to root are
-  listed when they exist, but exceptions for other accounts or addresses are not judged.
-- Keys from `AuthorizedKeysCommand` and SSH certificates do not count as a way in, so the
-  playbook refuses if the administrator has nothing else.
+- `Match` blocks are checked for root and for the account you connect with. The others are
+  listed, not judged.
+- The login proves that you get in today, from where you are. An account, password or key that
+  expires tomorrow, or a key only valid from this address (`from=`), passes too.
+- Putting the configuration back after a failed login uses the connection Ansible already has
+  open. If you turned `ControlPersist` off, there is none, and the copy stays in the directory
+  under `/tmp` that the playbook prints. Closed ports in the firewall are not undone.
+- If logins need a second factor through keyboard-interactive, `ssh.password_auth` cannot be
+  applied: the playbook says so and changes nothing. Leave it out with `--skip`.
 - The restart is tested through the init script, in Debian and Ubuntu containers. Restarting
   through systemd, and sshd started by a systemd socket, are not tested.
 
@@ -136,8 +142,8 @@ Checks are *inspired by* the CIS Benchmarks; this tool does not certify complian
   score at 49: one account without a password undoes everything else.
 - **Accepted risks stay visible.** An exception in `blindagem.yaml` scores as a pass but is
   printed with its justification. Nothing disappears from the report.
-- **Refuse when in doubt.** Before closing a way in, the playbook checks that the account you
-  name can still log in and use sudo, and opens every port sshd listens on in the firewall.
+- **Prove access, do not predict it.** Whether an account can log in depends on dozens of
+  settings. Instead of reading them, the playbook logs in the way you will have to afterwards.
 
 ## Configuration
 

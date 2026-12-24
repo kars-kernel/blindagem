@@ -10,11 +10,11 @@ uses [semantic versioning](https://semver.org/).
 
 - **SSH fixes had no effect when another drop-in came first.** The playbook wrote
   `10-blindagem.conf` and reported success, but sshd keeps the first value it reads. The SSH
-  fixes are now one block that writes `00-blindagem.conf`, restarts sshd, checks `sshd -T` for
-  root and the administrator, and restores `/etc/ssh` if anything fails.
+  fixes are now one block that writes `00-blindagem.conf`, checks `sshd -T`, restarts sshd, logs
+  in again, and restores `/etc/ssh` if anything fails.
 - **The playbook could lock everybody out.** With a key only for root, it disabled passwords and
-  root login. It now needs `-e blindagem_admin_user=<name>` and refuses unless that account can
-  log in with a key and use sudo afterwards.
+  root login. It now has to run over SSH, with a key, as a regular user who has sudo, and logs in
+  once more to prove it before changing anything. `blindagem_authorized_keys` has no effect.
 - `ssh.password_auth` passed while PAM still asked for a password through keyboard-interactive,
   `ssh.root_login` did not see `Match User root`, and `ssh.config_perms` ignored
   `sshd_config.d`. A host that passed with 1.0.0 may now fail.

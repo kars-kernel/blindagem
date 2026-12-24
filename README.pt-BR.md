@@ -71,29 +71,34 @@ imagem base, que o playbook só instala quando pedido (`--tags updates.pending`)
 ## Aplicando as correções
 
 ```bash
-ansible-playbook -i meuservidor, fix.yml -e blindagem_admin_user=alice --check --diff
-ansible-playbook -i meuservidor, fix.yml -e blindagem_admin_user=alice
+ansible-playbook -i meuservidor, -u alice fix.yml --check --diff
+ansible-playbook -i meuservidor, -u alice fix.yml
 ```
 
-`blindagem_admin_user` é a conta com que você vai entrar depois. É obrigatória quando o playbook
-desativa o login de root ou por senha, ou liga o firewall. Ele para antes de alterar qualquer
-coisa se a conta não for um usuário comum com shell que funcione, chave SSH sem opções como
-`command=` ou `from=` e sudo, ou se o `sshd` não a deixar entrar. Com acesso de console dá para
-pular essa checagem: `-e blindagem_allow_lockout=true`.
+`alice` precisa ser um usuário comum que entra com chave SSH e tem sudo. Quando o playbook vai
+desativar o login de root ou por senha, ou ligar o firewall, ele primeiro entra de novo usando só
+a chave. Se funcionar, você não depende do que ele vai fechar. Se você conectar como root, com
+senha ou sem SSH, ele para antes de alterar qualquer coisa. Com acesso de console dá para pular
+essa checagem: `-e blindagem_allow_lockout=true`.
 
 As correções de SSH formam um bloco só: ele testa os valores novos, grava
-`/etc/ssh/sshd_config.d/00-blindagem.conf`, reinicia o sshd e confere o resultado com `sshd -T`.
-Se um passo falhar, `/etc/ssh` volta ao que era. Por isso elas não podem ser escolhidas com
-`--tags ssh.root_login`; escolha ao gerar o playbook. `--tags ssh` funciona.
+`/etc/ssh/sshd_config.d/00-blindagem.conf`, confere o resultado com `sshd -T`, reinicia o sshd e
+entra de novo. Se um passo falhar, `/etc/ssh` volta ao que era. Por isso elas não podem ser
+escolhidas com `--tags ssh.root_login`; escolha ao gerar o playbook. `--tags ssh` funciona.
 
 O que não está coberto:
 
 - Opções na linha de comando do sshd (`sshd -o ...`) vencem qualquer arquivo, e nem a auditoria
   nem o playbook as enxergam.
-- Blocos `Match` são conferidos para root e para o administrador. Os que se aplicam a root são
-  listados, mas exceções para outras contas ou endereços não são avaliadas.
-- Chaves vindas de `AuthorizedKeysCommand` e certificados SSH não contam como acesso; se o
-  administrador só tiver isso, o playbook se recusa a continuar.
+- Blocos `Match` são conferidos para root e para a conta usada na conexão. Os outros são
+  listados, não avaliados.
+- A conexão prova que você entra hoje, de onde está. Conta, senha ou chave que expira amanhã, ou
+  chave que só vale deste endereço (`from=`), também passam.
+- Desfazer as mudanças depois de um login que falhou usa a conexão que o Ansible já tem aberta.
+  Se você desligou o `ControlPersist`, ela não existe, e a cópia fica no diretório em `/tmp` que
+  o playbook mostra. Portas fechadas no firewall não são desfeitas.
+- Se o login exige um segundo fator por keyboard-interactive, `ssh.password_auth` não pode ser
+  aplicada: o playbook avisa e não altera nada. Deixe-a de fora com `--skip`.
 - O reinício é testado pelo script de init, em containers Debian e Ubuntu. O reinício pelo
   systemd e o sshd iniciado por socket do systemd não foram testados.
 
@@ -126,8 +131,8 @@ Detalhes em [docs/architecture.md](docs/architecture.md).
   senha anula o resto.
 - **Exceções continuam visíveis.** Uma exceção no `blindagem.yaml` conta como aprovada na
   nota, mas aparece no relatório com a justificativa. Nada some.
-- **Na dúvida, recusar.** Antes de fechar um acesso, o playbook confere se a conta indicada
-  ainda consegue entrar e usar sudo, e libera no firewall todas as portas em que o sshd escuta.
+- **Provar o acesso, não prever.** Se uma conta consegue entrar depende de dezenas de opções. Em
+  vez de ler todas, o playbook entra do jeito que você vai precisar entrar depois.
 
 ## Status das verificações
 
