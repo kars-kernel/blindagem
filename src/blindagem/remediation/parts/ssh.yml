@@ -54,6 +54,9 @@
         [ -z "$problem" ] ||
           stop "Nothing was changed. sshd would refuse the new settings, or a Match block undoes them: $problem"
 
+        # Without it no daemon is found, which would look like an sshd that is not running.
+        pgrep --ns 1 --nslist pid -U 0 . >/dev/null 2>&1 ||
+          stop "Nothing was changed. pgrep is missing (package procps)."
         set -- $(daemons)
         [ $# -le 1 ] || stop "Nothing was changed. More than one sshd is running (processes $*), and only one is handled."
         if [ $# = 1 ]; then

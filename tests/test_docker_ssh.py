@@ -374,6 +374,15 @@ def test_a_second_sshd_is_refused(ready: Server):
     assert ready.etc_ssh() == before
 
 
+def test_without_pgrep_nothing_changes(ready: Server):
+    """The daemons are found with it. Not finding any must not pass for a stopped sshd."""
+    ready.sh('rm "$(command -v pgrep)"')
+    before = ready.etc_ssh()
+    assert not ready.fix()
+    assert "Nothing was changed. pgrep is missing (package procps)." in ready.output
+    assert ready.etc_ssh() == before
+
+
 @pytest.mark.parametrize(("value", "skipped"), [("false", False), ("true", True)])
 def test_skipping_the_restart_is_a_yes_or_no(ready: Server, value: str, skipped: bool):
     """With -e name=value, Ansible hands over the text, and any text counts as true."""
