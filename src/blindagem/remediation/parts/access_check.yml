@@ -1,0 +1,147 @@
+# Runs before anything that can cut off access. It checks the one account named in
+# blindagem_admin_user, and refuses whenever it cannot tell.
+- name: Read the address this session comes from
+  ansible.builtin.command: printenv SSH_CONNECTION
+  become: false
+  register: blindagem_session
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: @tags@
+
+- name: Check that the administrator can still log in and use sudo afterwards
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -c
+      - |
+        set -fu
+        refuse() { echo "$1"; exit 0; }
+        # The account's own files and programs are only touched as that account, with a time limit.
+        as_admin() { setsid -w timeout -k 1 5 runuser -u "$ADMIN" -- "$@" </dev/null 2>/dev/null; }
+        case "$ADMIN" in
+          '') refuse "name the account you will log in with: -e blindagem_admin_user=<name>" ;;
+          [!a-zA-Z0-9_]* | *[!a-zA-Z0-9_.-]*) refuse "'$ADMIN' is not a valid account name" ;;
+        esac
+        entry="$(getent passwd "$ADMIN")" || refuse "$ADMIN does not exist"
+        IFS=: read -r _ _ uid _ _ home shell <<EOF
+        $entry
+        EOF
+        [ "$uid" -ne 0 ] || refuse "$ADMIN has UID 0, so for sshd it is root"
+
+        entry="$(getent shadow "$ADMIN")" || refuse "the password expiry of $ADMIN cannot be read"
+        IFS=: read -r _ hash changed _ max _ _ expires _ <<EOF
+        $entry
+        EOF
+        today=$(($(date +%s) / 86400))
+        [ -z "$expires" ] || [ "$today" -lt "$expires" ] || refuse "the account $ADMIN has expired"
+        [ "$changed" != 0 ] || refuse "$ADMIN has to change the password at the next login"
+        [ -z "$changed" ] || [ -z "$max" ] || [ "$today" -le $((changed + max)) ] ||
+          refuse "the password of $ADMIN has expired"
+        has_password=yes
+        case "$hash" in
+          '' | '!' | '!!' | '*' | '!*') has_password=no ;;
+          '!'*) refuse "$ADMIN is locked" ;;
+        esac
+        as_admin "$shell" -c : || refuse "the shell of $ADMIN, '$shell', does not run commands"
+
+        config="$(/usr/sbin/sshd -T $OPTIONS -C "user=$ADMIN,host=$ADDRESS,addr=$ADDRESS" 2>&1)" ||
+          refuse "sshd rejects the configuration this playbook would leave: $config"
+        values() {
+          while read -r key value; do
+            if [ "$key" = "$1" ]; then printf '%s\n' "$value"; fi
+          done <<EOF
+        $config
+        EOF
+        }
+        # matches <directive> <name>...: whether one of the names fits one of its patterns
+        matches() {
+          patterns="$(values "$1")"; shift
+          while IFS= read -r pattern; do
+            for name in "$@"; do case "$name" in $pattern) return 0 ;; esac; done
+          done <<EOF
+        $patterns
+        EOF
+          return 1
+        }
+        [ "$(values pubkeyauthentication)" = yes ] || refuse "sshd does not accept keys from $ADMIN"
+        [ "$(values revokedkeys)" = none ] || refuse "sshd has a RevokedKeys list, which is not checked"
+        case "$(values usepam)$hash" in 'no!'*) refuse "$ADMIN is locked" ;; esac
+        case " $(values authenticationmethods) " in
+          *' any '* | *' publickey '* | *' publickey,keyboard-interactive'*) ;;
+          *) refuse "AuthenticationMethods asks $ADMIN for more than a key" ;;
+        esac
+        for pattern in $(values denyusers); do
+          case "$ADMIN" in ${pattern%%@*}) refuse "DenyUsers may apply to $ADMIN" ;; esac
+        done
+        [ -z "$(values allowusers)" ] || matches allowusers "$ADMIN" "$ADMIN@$ADDRESS" ||
+          refuse "AllowUsers does not let $ADMIN in from $ADDRESS"
+        groups="$(id -Gn "$ADMIN")"
+        ! matches denygroups $groups || refuse "DenyGroups applies to $ADMIN"
+        [ -z "$(values allowgroups)" ] || matches allowgroups $groups ||
+          refuse "AllowGroups does not let $ADMIN in"
+
+        # Prints a key file, unless someone else could change it. Same rule as StrictModes.
+        reader='file="$(readlink -f -- "$1")" && [ -f "$file" ] || exit 1
+          path="$file"
+          while [ -n "$path" ]; do
+            [ -z "$(find "$path" -maxdepth 0 \( -perm /022 -o ! -user 0 ! -user "$2" \))" ] || exit 1
+            path="${path%/*}"
+          done
+          head -c 65536 -- "$file"'
+        usable_key() {
+          case "$home" in *%*) return 1 ;; esac
+          for file in $(values authorizedkeysfile); do
+            while :; do
+              case "$file" in
+                *%h*) file="${file%%\%h*}$home${file#*%h}" ;;
+                *%u*) file="${file%%\%u*}$ADMIN${file#*%u}" ;;
+                *) break ;;
+              esac
+            done
+            case "$file" in /*) ;; *) file="$home/$file" ;; esac
+            keys="$(as_admin sh -c "$reader" sh "$file" "$uid")" || continue
+            while read -r line; do
+              # A key with options in front may be restricted, so it does not count.
+              case "$line" in ssh-* | ecdsa-* | sk-*) ;; *) continue ;; esac
+              if ssh-keygen -l -f - >/dev/null 2>&1 <<EOF
+        $line
+        EOF
+              then return 0; fi
+            done <<EOF
+        $keys
+        EOF
+          done
+          return 1
+        }
+        usable_key || refuse "$ADMIN has no usable key: a valid one without options, in a file only $ADMIN can write"
+
+        sudo -l -U "$ADMIN" /bin/sh </dev/null >/dev/null 2>&1 ||
+          refuse "$ADMIN cannot become root with sudo"
+        [ "$has_password" = yes ] || as_admin sudo -k -n /bin/sh -c : ||
+          refuse "sudo asks $ADMIN for a password, and the account has none"
+        echo ok
+  environment:
+    ADMIN: "{{ blindagem_admin_user | default('') }}"
+    # Without an SSH session, an address reserved for documentation stands for "anywhere".
+    ADDRESS: "{{ blindagem_session.stdout.split() | first | default('192.0.2.1') }}"
+    OPTIONS: @options@
+  register: blindagem_access
+  changed_when: false
+  check_mode: false
+  when: not (blindagem_allow_lockout | default(false))
+  tags: @tags@
+
+- name: Refuse to lock the administrator out
+  ansible.builtin.assert:
+    that:
+      - blindagem_access.stdout_lines | last | default('') == 'ok'
+      - blindagem_authorized_keys is not defined
+    fail_msg: >-
+      You could be locked out, so nothing was changed:
+      {{ 'blindagem_authorized_keys is no longer supported, use blindagem_admin_user'
+         if blindagem_authorized_keys is defined else blindagem_access.stdout }}.
+      The account has to be a regular user with an SSH key and sudo. With console access
+      you can skip this check: -e blindagem_allow_lockout=true
+  when: not (blindagem_allow_lockout | default(false))
+  tags: @tags@

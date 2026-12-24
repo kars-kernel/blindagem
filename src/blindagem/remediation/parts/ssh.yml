@@ -1,0 +1,263 @@
+- name: Refuse tags that ask for only part of the SSH fixes
+  ansible.builtin.assert:
+    that: (ansible_run_tags + ansible_skip_tags) | select('match', 'ssh[.]') | list | length == 0
+    fail_msg: >-
+      The SSH fixes are applied and verified together, so they cannot be chosen by tag.
+      Choose them when generating the playbook: blindagem fix --only <ids>, or --skip <ids>.
+  tags: [always]
+
+- name: Harden the SSH configuration, all or nothing
+  tags: [ssh]
+  environment:
+    ADMIN: "{{ blindagem_admin_user | default('') }}"
+    ADDRESS: "{{ blindagem_address }}"
+  vars:
+    blindagem_address: "{{ (blindagem_session | default({})).stdout | default('') | split | first | default('192.0.2.1') }}"
+    blindagem_wanted: @settings@
+    # Never loosen: a lower MaxAuthTries stays. Keyboard-interactive stays on where it is
+    # the second factor after a key.
+    blindagem_second_factor: "{{ blindagem_before.stdout is search('authenticationmethods .*keyboard-interactive') }}"
+    blindagem_tries: "{{ blindagem_before.stdout | regex_search('default maxauthtries ([0-9]+)', '\\1') | first | int }}"
+    blindagem_lines: "{{ blindagem_wanted
+      | reject('match', 'ChallengeResponse' if blindagem_second_factor else '$^')
+      | map('regex_replace', '^MaxAuthTries .*', 'MaxAuthTries ' ~ [4, blindagem_tries | int] | min) | list }}"
+    # Prints "<who> <keyword> <value>" for a plain connection, for root and for the
+    # administrator: Match blocks can make the three differ.
+    blindagem_probe: |
+      for user in '' root "$ADMIN"; do
+        config="$(/usr/sbin/sshd -T $OPTIONS ${user:+-C "user=$user,host=$ADDRESS,addr=$ADDRESS"})" || exit 1
+        while IFS= read -r line; do printf '%s\n' "${user:-default} $line"; done <<EOF
+      $config
+      EOF
+      done
+    # In a probe result: what is still unsafe, and anything else that is not as before.
+    blindagem_ours: "^\\S+ ({{ blindagem_lines | map('split') | map('first') | map('lower') | join('|')
+      | replace('challengeresponse', '(challengeresponse|kbdinteractive)') or '$^' }}) "
+    blindagem_wrong: "{{ blindagem_result.stdout_lines | select('search', blindagem_ours)
+      | reject('search', ' (no|maxauthtries [0-4])$') | list
+      + (blindagem_result.stdout_lines | reject('search', blindagem_ours)
+      | symmetric_difference(blindagem_before.stdout_lines | reject('search', blindagem_ours))) }}"
+    blindagem_debug_lines: "{{ (blindagem_debug | default({})).stderr_lines | default([]) }}"
+    blindagem_others: "{{ blindagem_debug_lines
+      | select('search', '(?i) setting (' ~ blindagem_lines | map('split') | map('first') | join('|') ~ '|KbdInteractiveAuthentication) ')
+      | map('regex_replace', '^debug[0-9]: ', '') | unique | list }}"
+    blindagem_matches: "{{ blindagem_debug_lines | select('search', 'checking match for')
+      | map('regex_replace', '^.*checking match for .(.*?). user .*$', 'Match \\1') | unique | list }}"
+    blindagem_culprits: "Look at: {{ (blindagem_others + blindagem_matches) | join('; ') }}"
+    # Daemons that accept connections: not sessions, and not the ones inside containers.
+    blindagem_daemons: |
+      for process in /proc/[0-9]*; do
+        [ "$(readlink "$process/ns/pid")" = "$(readlink /proc/self/ns/pid)" ] || continue
+        case "$(tr '\0' ' ' <"$process/cmdline")" in
+          'sshd: /'*'[listener]'*) echo "${process#/proc/}" ;;
+          /*/sshd' '*) echo "${process#/proc/}" ;;
+        esac
+      done 2>/dev/null
+  block:
+    - name: Read what sshd uses now
+      ansible.builtin.command:
+        argv: [sh, -c, "{{ blindagem_probe }}"]
+      environment:
+        OPTIONS: ""
+      register: blindagem_before
+      changed_when: false
+      check_mode: false
+
+    - name: List the files that set the same keywords, and the Match blocks
+      ansible.builtin.command: /usr/sbin/sshd -T -ddd -C user=root,host={{ blindagem_address }},addr={{ blindagem_address }}
+      register: blindagem_debug
+      changed_when: false
+      check_mode: false
+
+    # Command line options win over every file, so this tells whether the result is valid,
+    # and whether a Match block undoes it, before anything is written.
+    - name: Try the new settings without writing them
+      ansible.builtin.command:
+        argv: [sh, -c, "{{ blindagem_probe }}"]
+      environment:
+        OPTIONS: "{{ blindagem_lines | map('regex_replace', '^(\\S+) ', '-o \\1=') | join(' ') }}"
+      register: blindagem_planned
+      changed_when: false
+      check_mode: false
+
+    - name: Stop if the new settings would not be enough
+      ansible.builtin.assert:
+        that: blindagem_wrong | length == 0
+        quiet: true
+        fail_msg: "A Match block would still give: {{ blindagem_wrong | join('; ') }}. {{ blindagem_culprits }}"
+      vars:
+        blindagem_result: "{{ blindagem_planned }}"
+
+    - name: Keep a copy of the configuration
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          copy="$(mktemp -d)"
+          cp -a /etc/ssh/sshd_config "$copy/"
+          [ ! -d /etc/ssh/sshd_config.d ] || cp -a /etc/ssh/sshd_config.d "$copy/"
+          echo "$copy"
+      register: blindagem_copy
+      changed_when: false
+
+    - name: Read our file from an earlier run
+      ansible.builtin.shell:
+        cmd: "[ ! -e @drop_in@ ] || cat @drop_in@"
+      register: blindagem_previous
+      changed_when: false
+      check_mode: false
+
+    # Whatever is selected: a file anyone can change would make the rest pointless.
+    - name: Let only root write the drop-ins
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d
+        state: directory
+        recurse: true
+        follow: false
+        owner: root
+        group: root
+        mode: u=rwX,go-w
+      register: blindagem_drop_ins
+
+    - name: Write our settings, and keep the others an earlier run wrote
+      ansible.builtin.copy:
+        dest: @drop_in@
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Written by blindagem. sshd keeps the first value it reads.
+          {% for line in blindagem_lines + (blindagem_previous.stdout_lines | reject('match', blindagem_replaced)) %}
+          {{ line }}
+          {% endfor %}
+      vars:
+        blindagem_replaced: "(?i)\\s*(#|$|({{ blindagem_lines | map('split') | map('first') | join('|') or '$^' }})\\b)"
+
+    - name: Check whether sshd reads the drop-in directory
+      ansible.builtin.command: grep -Eiq '^[[:space:]]*Include[[:space:]].*sshd_config\.d/\*' /etc/ssh/sshd_config
+      register: blindagem_include
+      changed_when: false
+      failed_when: blindagem_include.rc > 1
+      check_mode: false
+
+    # Not the whole directory: files sshd was ignoring so far must not come alive.
+    - name: Include our file where the directory is not read
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        line: Include @drop_in@
+        insertbefore: BOF
+      when: blindagem_include.rc == 1
+
+    - name: Let only root write sshd_config
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config
+        owner: root
+        group: root
+        mode: "0600"
+      when: @fix_permissions@
+
+    - name: Read what sshd uses with the files in place
+      ansible.builtin.command:
+        argv: [sh, -c, "{{ blindagem_probe }}"]
+      environment:
+        OPTIONS: ""
+      register: blindagem_after
+      changed_when: false
+
+    - name: Stop if another file wins over ours
+      ansible.builtin.assert:
+        that: blindagem_wrong | length == 0
+        quiet: true
+        fail_msg: "Another file wins over @drop_in@: {{ blindagem_wrong | join('; ') }}. {{ blindagem_culprits }}"
+      vars:
+        blindagem_result: "{{ blindagem_after }}"
+      when: not ansible_check_mode
+
+    - name: Find the running daemon
+      ansible.builtin.command:
+        argv: [sh, -c, "{{ blindagem_daemons }}"]
+      register: blindagem_old_daemons
+      changed_when: false
+      check_mode: false
+
+    # Always, and right here: nothing proves that a running daemon has read these files,
+    # and a failure in a later task must not leave the old one accepting connections.
+    - name: Restart sshd
+      ansible.builtin.service:
+        name: "{{ 'ssh' if ansible_facts.os_family == 'Debian' else 'sshd' }}"
+        state: restarted
+      register: blindagem_restart
+      when:
+        - blindagem_old_daemons.stdout | length > 0
+        - not (skip_service_restart | default(false))
+
+    - name: Find the daemon again
+      ansible.builtin.command:
+        argv: [sh, -c, "{{ blindagem_daemons }}"]
+      register: blindagem_new_daemons
+      changed_when: false
+      when: blindagem_restart is not skipped
+
+    - name: Stop if the old daemon is still there
+      ansible.builtin.assert:
+        that:
+          - blindagem_new_daemons.stdout_lines | length > 0
+          - blindagem_new_daemons.stdout_lines | intersect(blindagem_old_daemons.stdout_lines) | length == 0
+        quiet: true
+        fail_msg: "The restart did not replace the running sshd (process {{ blindagem_old_daemons.stdout_lines | join(', ') }})."
+      when:
+        - blindagem_restart is not skipped
+        - not ansible_check_mode
+
+    - name: Remove the copy
+      ansible.builtin.file:
+        path: "{{ blindagem_copy.stdout }}"
+        state: absent
+      when: not ansible_check_mode
+
+    - name: Point out what is left to look at
+      ansible.builtin.debug:
+        msg: "{{ blindagem_notes | select | list }}"
+      vars:
+        blindagem_notes:
+          - "{{ 'Keyboard-interactive logins stay on, as the second factor after a key.'
+            if blindagem_second_factor else '' }}"
+          - "{{ 'These were checked for root and the administrator only: ' ~ blindagem_matches | join('; ')
+            if blindagem_matches else '' }}"
+          - "{{ '10-blindagem.conf, from blindagem 1.0.0, was left as it is. You can remove it if the audit
+            passes without it.' if '10-blindagem.conf' in blindagem_debug.stderr else '' }}"
+          - "{{ 'Others could write in /etc/ssh/sshd_config.d until now. Read the files there before
+            trusting them.' if blindagem_drop_ins is changed else '' }}"
+          - "{{ 'sshd was not restarted, so it still uses the old configuration.'
+            if blindagem_restart is skipped and blindagem_old_daemons.stdout else '' }}"
+      when: blindagem_notes | select | list | length > 0
+
+  rescue:
+    - name: Put the previous configuration back
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          [ -e "$COPY/sshd_config.d/00-blindagem.conf" ] || rm -f @drop_in@
+          if [ -d "$COPY/sshd_config.d" ]; then
+            cp -a --remove-destination "$COPY/sshd_config.d/." /etc/ssh/sshd_config.d/
+          else
+            rmdir /etc/ssh/sshd_config.d
+          fi
+          cp -a --remove-destination "$COPY/sshd_config" /etc/ssh/
+          rm -rf "$COPY"
+      environment:
+        COPY: "{{ blindagem_copy.stdout | default('') }}"
+      changed_when: true
+      when: blindagem_copy.stdout | default('') | length > 0
+
+    - name: Restart sshd with the previous configuration
+      ansible.builtin.service:
+        name: "{{ 'ssh' if ansible_facts.os_family == 'Debian' else 'sshd' }}"
+        state: restarted
+      failed_when: false
+      when: blindagem_restart is defined and blindagem_restart is not skipped
+
+    - name: Report why the SSH fixes were not applied
+      ansible.builtin.fail:
+        msg: >-
+          The SSH configuration was left as it was. {{ ansible_failed_result.msg | default('') }}
+          {{ ansible_failed_result.stderr | default('') }}

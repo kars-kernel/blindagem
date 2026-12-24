@@ -8,17 +8,16 @@ to generate, so those stay in the report as manual work.
 
 from __future__ import annotations
 
+import json
 import textwrap
 from importlib.resources import files
 from pathlib import Path
-
-import yaml
 
 from ..models import Report, Status
 
 #: Not Path(__file__): inside blindagem.pyz these are zip entries, not files on disk.
 TASKS_DIR = files(__package__) / "tasks"
-#: Task fragments that go around the fixes: guards and verification.
+#: The SSH fixes, which are one transaction, and the check that somebody can still log in.
 PARTS_DIR = files(__package__) / "parts"
 
 #: sshd keeps the first value it reads, so the name has to sort before other drop-ins.
@@ -38,19 +37,24 @@ PLAYBOOK_PREAMBLE = """\
   hosts: all
   become: true
 
-  handlers:
-    - name: Restart ssh
-      ansible.builtin.service:
-        name: "{{ 'ssh' if ansible_os_family == 'Debian' else 'sshd' }}"
-        state: restarted
-      # Containers and images have no service manager to restart.
-      when: not (skip_service_restart | default(false))
-
   tasks:
 """
 
-#: Checks whose fix can cut off access, so the guard above must run first.
-LOCKOUT_RISKY = {"ssh.password_auth", "ssh.root_login", "net.firewall_active"}
+#: What each SSH fix writes. They are applied as one block (parts/ssh.yml).
+SSH_SETTINGS = {
+    "ssh.root_login": ["PermitRootLogin no"],
+    # The second name is the one that every OpenSSH version accepts for
+    # KbdInteractiveAuthentication, through which PAM asks for a password too.
+    "ssh.password_auth": ["PasswordAuthentication no", "ChallengeResponseAuthentication no"],
+    "ssh.empty_passwords": ["PermitEmptyPasswords no"],
+    "ssh.max_auth_tries": ["MaxAuthTries 4"],
+    "ssh.x11_forwarding": ["X11Forwarding no"],
+    "ssh.config_perms": [],
+}
+
+FIREWALL = "net.firewall_active"
+#: Checks whose fix can cut off access, so it needs an administrator who can log in.
+LOCKOUT_RISKY = {"ssh.password_auth", "ssh.root_login", FIREWALL}
 
 REQUIREMENTS = """\
 ---
@@ -67,7 +71,7 @@ class IncompleteInstallError(RuntimeError):
 def available_tasks() -> set[str]:
     """Check ids that have an automated fix.
 
-    Finding none is an error: reported as a result, it would read as "nothing here can
+    Finding no files is an error: reported as a result, it would read as "nothing here can
     be automated".
     """
     entries = TASKS_DIR.iterdir() if TASKS_DIR.is_dir() else ()
@@ -76,7 +80,7 @@ def available_tasks() -> set[str]:
         raise IncompleteInstallError(
             f"no remediation task files in {TASKS_DIR}: this blindagem installation is incomplete"
         )
-    return tasks
+    return tasks | set(SSH_SETTINGS)
 
 
 def failing_checks(report: Report) -> list[str]:
@@ -90,20 +94,31 @@ def failing_checks(report: Report) -> list[str]:
     return [check_id for _, check_id in sorted(rows)]
 
 
-def _ssh_setting(check_id: str) -> str | None:
-    """The sshd_config line a fix writes to the drop-in, or None if it writes none."""
-    for task in yaml.safe_load((TASKS_DIR / f"{check_id}.yml").read_text(encoding="utf-8")):
-        module = task.get("ansible.builtin.lineinfile", {})
-        if module.get("path") == SSH_DROP_IN:
-            return module["line"]
-    return None
-
-
-def _part(name: str, **values: str) -> str:
+def _part(name: str, **values: object) -> str:
+    """A task fragment with its ``@name@`` placeholders filled in as JSON, which is YAML."""
     text = (PARTS_DIR / f"{name}.yml").read_text(encoding="utf-8")
     for key, value in values.items():
-        text = text.replace(f"@{key}@", value)
-    return _indent(text)
+        text = text.replace(f"@{key}@", json.dumps(value))
+    return _indent(text.replace("@drop_in@", SSH_DROP_IN)) + "\n"
+
+
+def _guarded_parts(automated: list[str]) -> list[str]:
+    """What has to come before every other task: the access check and the SSH block."""
+    ssh = [check_id for check_id in automated if check_id in SSH_SETTINGS]
+    settings = [line for check_id in ssh for line in SSH_SETTINGS[check_id]]
+    risky = LOCKOUT_RISKY.intersection(automated)
+    parts = []
+    if risky:
+        tags = ["ssh"] if risky & set(ssh) else []
+        tags += [FIREWALL, "net"] if FIREWALL in risky else []
+        planned = [line for line in settings if line.startswith(("PermitRoot", "PasswordAuth"))]
+        options = " ".join(f"-o {line.replace(' ', '=')}" for line in planned)
+        parts.append(_part("access_check", tags=tags, options=options))
+    if ssh:
+        parts.append(
+            _part("ssh", settings=settings, fix_permissions="ssh.config_perms" in automated)
+        )
+    return parts
 
 
 def build(report: Report) -> tuple[str, list[str], list[str]]:
@@ -113,28 +128,11 @@ def build(report: Report) -> tuple[str, list[str], list[str]]:
     automated = [check_id for check_id in failing if check_id in have]
     manual = [check_id for check_id in failing if check_id not in have]
 
-    body = []
-    if any(check_id in LOCKOUT_RISKY for check_id in automated):
-        root_counts = "no" if "ssh.root_login" in automated else "yes"
-        body.append(_part("lockout_guard", root_counts=root_counts))
-
-    ssh_settings = {i: line for i in automated if (line := _ssh_setting(i)) is not None}
-    ssh_values = {
-        "drop_in": SSH_DROP_IN,
-        "tags": f"[{', '.join([*ssh_settings, 'ssh'])}]",
-        "settings": f"[{', '.join(ssh_settings.values())}]",
-        "keywords": " ".join(line.split()[0].lower() for line in ssh_settings.values()),
-    }
-    if ssh_settings:
-        body.append(_part("ssh_prepare", **ssh_values))
+    body = _guarded_parts(automated)
     for check_id in automated:
-        body.append(
-            _indent((TASKS_DIR / f"{check_id}.yml").read_text(encoding="utf-8").rstrip("\n"))
-        )
-        body.append("")
-    if ssh_settings:
-        body.append(_part("ssh_verify", **ssh_values))
-        body.append("")
+        if check_id not in SSH_SETTINGS:
+            task = (TASKS_DIR / f"{check_id}.yml").read_text(encoding="utf-8")
+            body.append(_indent(task.rstrip("\n")) + "\n")
 
     if not automated:
         body.append(

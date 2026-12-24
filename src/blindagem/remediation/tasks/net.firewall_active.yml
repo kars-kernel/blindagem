@@ -5,11 +5,21 @@
   when: ansible_os_family == "Debian"
   tags: [net.firewall_active, net]
 
-- name: Allow the SSH port before anything is blocked
+- name: Ask sshd which ports it listens on
+  ansible.builtin.shell: "[ ! -x /usr/sbin/sshd ] || /usr/sbin/sshd -T"
+  register: blindagem_listen
+  changed_when: false
+  check_mode: false
+  tags: [net.firewall_active, net]
+
+- name: Allow the SSH ports before anything is blocked
   community.general.ufw:
     rule: allow
-    port: "{{ ansible_port | default(22) }}"
+    port: "{{ item }}"
     proto: tcp
+  # The last one is the port of this very session, whatever the configuration says.
+  loop: "{{ (blindagem_listen.stdout | regex_findall('(?m)^(?:port |listenaddress .*:)([0-9]+)$')
+    + blindagem_session.stdout.split()[3:4]) | unique }}"
   when: ansible_os_family == "Debian"
   tags: [net.firewall_active, net]
 

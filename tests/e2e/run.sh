@@ -10,12 +10,13 @@ docker run -d --name blindagem-e2e blindagem-weak
 # The playbook refreshes them, and packages that were outdated all along would then
 # show up as a new failure. Refresh first so both audits know the same things.
 docker exec blindagem-e2e apt-get update -qq
-# The playbook turns off password and root logins, and refuses to run unless some
-# other account has a key. Give it one instead of switching that guard off.
+# The playbook turns off password and root logins, and refuses to run unless the account
+# named below can still get in and use sudo.
 docker exec blindagem-e2e sh -c "useradd -m -s /bin/sh admin \
-  && install -d -m 700 -o admin /home/admin/.ssh \
+  && echo 'admin ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/admin \
+  && install -d -m 700 -o admin -g admin /home/admin/.ssh \
   && ssh-keygen -q -t ed25519 -N '' -f /tmp/key \
-  && install -m 600 -o admin /tmp/key.pub /home/admin/.ssh/authorized_keys"
+  && install -m 600 -o admin -g admin /tmp/key.pub /home/admin/.ssh/authorized_keys"
 docker exec blindagem-e2e blindagem audit --json --profile container > before.json
 docker exec blindagem-e2e blindagem fix --profile container -o /tmp/fix.yml
 docker cp blindagem-e2e:/tmp/fix.yml fix.yml
@@ -24,11 +25,10 @@ docker exec blindagem-e2e sh -c 'rm -rf /var/lib/apt/lists/*'
 
 ansible-lint fix.yml
 
-# kernel and net are skipped: /proc/sys is read-only inside a container and there is
-# no service manager, hence skip_service_restart.
+# kernel and net are skipped: /proc/sys is read-only inside a container.
 ansible-playbook -i blindagem-e2e, -c community.docker.docker fix.yml \
   --skip-tags kernel,net \
-  -e skip_service_restart=true
+  -e blindagem_admin_user=admin
 
 docker exec blindagem-e2e blindagem audit --json --profile container > after.json
 echo "== after the playbook =="
