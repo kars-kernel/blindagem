@@ -156,6 +156,7 @@ def ready(server: Server) -> Server:
 
 
 def test_the_running_daemon_ends_up_hardened_and_the_admin_gets_in(ready: Server):
+    del ready.env["ANSIBLE_PIPELINING"]  # as Ansible comes
     ready.give_key("root")
     assert (ready.effective(), ready.login("root")) == (WEAK, "root")
 
@@ -319,11 +320,22 @@ def test_changes_sshd_has_not_read_yet_are_not_activated(ready: Server, line: st
     assert ready.login("admin") == "admin"
 
 
-@pytest.mark.parametrize("multiplexing", [True, False])
-def test_an_sshd_that_does_not_come_back_is_announced(ready: Server, multiplexing: bool):
+@pytest.mark.parametrize(
+    ("pipelining", "multiplexing"),
+    [
+        pytest.param(False, True, id="Ansible defaults"),
+        pytest.param(True, True, id="pipelining"),
+        pytest.param(True, False, id="pipelining without multiplexing"),
+    ],
+)
+def test_an_sshd_that_does_not_come_back_is_announced(
+    ready: Server, pipelining: bool, multiplexing: bool
+):
     ready.generate()
     ready.sh("echo SSHD_OPTS=-oListenAddress=203.0.113.5 > /etc/default/ssh")
     before = ready.etc_ssh()
+    if not pipelining:
+        del ready.env["ANSIBLE_PIPELINING"]
     if not multiplexing:
         ready.env["ANSIBLE_SSH_ARGS"] = "-o ControlMaster=no"
     assert not ready.apply()
