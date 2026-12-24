@@ -164,6 +164,14 @@ def test_config_perms_covers_the_drop_ins(rootfs, check_result):
     assert "0777" in result.evidence[0]
 
 
+def test_config_perms_ignores_the_mode_of_a_link(rootfs, check_result):
+    """It is always 0777 and means nothing."""
+    drop_ins = rootfs / "etc/ssh/sshd_config.d"
+    write_dropin(rootfs, "50-site.conf", "X11Forwarding no\n")
+    (drop_ins / "60-link.conf").symlink_to("50-site.conf")
+    assert check_result("ssh.config_perms").status is Status.PASS
+
+
 def test_root_login_asks_what_applies_to_root(rootfs, make_host, check_result, monkeypatch):
     """A 'Match User root' block does not show up in a plain 'sshd -T'."""
     from blindagem.host import CommandResult

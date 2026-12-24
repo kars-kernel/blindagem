@@ -304,6 +304,7 @@ def config_perms(host: Host) -> CheckResult:
     # Whoever can write a drop-in, or add one, controls sshd just as well.
     drop_ins = "/etc/ssh/sshd_config.d"
     paths = [drop_ins, *(f"{drop_ins}/{p.name}" for p in host.glob(f"{drop_ins}/*.conf"))]
+    paths = [path for path in paths if not host.path(path).is_symlink()]
     others = [perm_check(host, check_id, path, max_mode=0o755) for path in paths]
     problems = [
         f"{path}: {problem}"
