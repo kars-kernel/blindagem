@@ -6,9 +6,15 @@ set -euo pipefail
 trap 'docker rm -f blindagem-e2e >/dev/null 2>&1 || true' EXIT
 
 docker run -d --name blindagem-e2e blindagem-weak
+# The image ships without apt lists, so updates.pending can only answer "unknown".
+# The playbook refreshes them, and packages that were outdated all along would then
+# show up as a new failure. Refresh first so both audits know the same things.
+docker exec blindagem-e2e apt-get update -qq
 docker exec blindagem-e2e blindagem audit --json --profile container > before.json
 docker exec blindagem-e2e blindagem fix --profile container -o /tmp/fix.yml
 docker cp blindagem-e2e:/tmp/fix.yml fix.yml
+# Back to an empty cache: the playbook has to cope with that on its own.
+docker exec blindagem-e2e sh -c 'rm -rf /var/lib/apt/lists/*'
 
 ansible-lint fix.yml
 
