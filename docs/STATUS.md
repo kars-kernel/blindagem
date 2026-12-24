@@ -57,8 +57,9 @@ pending changes with its restart, and could not undo anything once the connectio
 Now the playbook has to run as a regular user with a key and sudo, and proves it with a new
 connection. The SSH fixes are one task on the server that undoes its own change.
 `tests/test_docker_ssh.py` holds 49 cases over real SSH connections, 41 of which failed on
-`0c9af05`. They include sshd under systemd, as a service and by socket, on Ubuntu 24.04. The playbook was also applied by hand to Debian 11 and AlmaLinux 9
-containers (on AlmaLinux without the restart).
+`0c9af05`. They include sshd under systemd, as a service and by socket, on Ubuntu 24.04. The
+playbook was also applied by hand to Debian 11 and AlmaLinux 9 containers (on AlmaLinux without
+the restart).
 
 The limits are in the README, under "Applying the fixes".
 
