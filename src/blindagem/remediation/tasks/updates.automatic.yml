@@ -24,5 +24,5 @@
     name: dnf-automatic.timer
     enabled: true
     state: started
-  when: ansible_os_family == "RedHat" and not (skip_service_restart | default(false))
+  when: ansible_os_family == "RedHat" and not (skip_service_restart | default(false) | bool)
   tags: [updates.automatic, updates]

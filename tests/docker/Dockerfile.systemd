@@ -1,0 +1,11 @@
+# The same weak SSH settings, on a distribution that runs sshd under systemd, started by a socket.
+# For testing only, like Dockerfile.weak.
+FROM ubuntu:24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      systemd systemd-sysv openssh-server sudo python3-pip \
+    && rm -rf /var/lib/apt/lists/* && systemctl enable ssh.socket
+RUN printf 'PermitRootLogin yes\nPasswordAuthentication yes\nX11Forwarding yes\nMaxAuthTries 6\n' \
+      > /etc/ssh/sshd_config.d/00-weak.conf
+COPY . /src
+RUN pip install --no-cache-dir --break-system-packages /src
+CMD ["sh", "-c", "mount -o remount,rw /sys/fs/cgroup; exec /lib/systemd/systemd"]

@@ -4,6 +4,42 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/1.1.0/) and the project
 uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **SSH fixes had no effect when another drop-in came first.** The playbook wrote
+  `10-blindagem.conf` and reported success, but sshd keeps the first value it reads. The SSH
+  fixes are now one task that writes `00-blindagem.conf`, checks `sshd -T`, restarts sshd, and
+  puts that file back if one of those steps fails.
+- **The playbook could lock everybody out.** With a key only for root, it disabled passwords and
+  root login. It now has to run over SSH, with a key, as a regular user who has sudo, and logs in
+  once more to prove it before changing anything. `blindagem_authorized_keys` has no effect.
+- `ssh.password_auth` passed while PAM still asked for a password through keyboard-interactive,
+  `ssh.root_login` did not see `Match User root`, and `ssh.config_perms` ignored
+  `sshd_config.d`. A host that passed with 1.0.0 may now fail.
+- `-e skip_service_restart=false` skipped the restarts, because Ansible passes `false` as text.
+- The firewall fix only opened the port Ansible connects to. It now opens every port sshd
+  listens on.
+- **`blindagem.pyz` could not find its own files.** `fix` wrote a playbook with 0 tasks and
+  listed every finding as manual work, `audit --html` crashed, and `explain` said that no
+  check had an automated fix. The `blindagem-1.0.0.pyz` of the 1.0.0 release has this problem;
+  the pip install does not.
+- `fix` and `explain` now stop with exit code 2 when the remediation files are missing, instead
+  of reporting that nothing can be automated.
+- `blindagem.pyz` crashed on start when built with `typer` 0.29 or later.
+
+### Added
+
+- `fix --skip`. `--only`, `--skip` and `--category` also work with `--from-json`, and an unknown
+  check id is an error.
+
+### Changed
+
+- SSH fixes are chosen when generating the playbook, no longer with `--tags <check id>`, which is
+  now refused. The category tag `ssh` still works.
+- The `10-blindagem.conf` written by 1.0.0 is left as it is. The new file is read first.
+
 ## [1.0.0] — 2026-09-16
 
 First complete release: audit, report, remediate.

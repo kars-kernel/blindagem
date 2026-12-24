@@ -66,6 +66,11 @@ def main(
     """blindagem — audit, explain, fix."""
 
 
+def _incomplete_install(exc: ansible.IncompleteInstallError) -> typer.Exit:
+    err_console.print(f"[red]error:[/red] {exc}")
+    return typer.Exit(code=2)
+
+
 def _load_config(config_path: str | None, profile: str | None, host: Host) -> Config:
     try:
         cfg = Config.load(config_path, profile)
@@ -283,7 +288,10 @@ def explain(check_id: str = typer.Argument(..., help="Check id, e.g. ssh.root_lo
     body.append(f"{meta.rationale}\n")
     body.append("\nHow to fix it\n", style="bold")
     body.append(f"{meta.remediation}\n")
-    has_task = meta.id in ansible.available_tasks()
+    try:
+        has_task = meta.id in ansible.available_tasks()
+    except ansible.IncompleteInstallError as exc:
+        raise _incomplete_install(exc) from exc
     body.append(
         "\nAutomated fix available in 'blindagem fix'.\n"
         if has_task
@@ -299,6 +307,7 @@ def fix(
     profile: str | None = typer.Option(None, "--profile", help="server, workstation or container."),
     config: str | None = typer.Option(None, "--config", "-c", help="Path to blindagem.yaml."),
     only: str | None = typer.Option(None, "--only", help="Comma-separated check ids."),
+    skip: str | None = typer.Option(None, "--skip", help="Comma-separated check ids to leave out."),
     category: str | None = typer.Option(None, "--category", help="Comma-separated categories."),
     output: str = typer.Option("fix.yml", "--output", "-o", help="Where to write the playbook."),
     from_json: str | None = typer.Option(
@@ -310,8 +319,12 @@ def fix(
         report = _report_from_json(json.loads(Path(from_json).read_text()))
     else:
         report, _cfg = _run_audit(root, config, profile, only, category)
+    _select(report, only, skip, category)
 
-    path, automated, manual = ansible.write(report, output)
+    try:
+        path, automated, manual = ansible.write(report, output)
+    except ansible.IncompleteInstallError as exc:
+        raise _incomplete_install(exc) from exc
     console.print(f"Playbook written to [bold]{path}[/bold] ({len(automated)} tasks)")
     for check_id in automated:
         console.print(f"  [green]•[/green] {check_id}")
@@ -321,9 +334,32 @@ def fix(
             console.print(f"  [yellow]•[/yellow] {check_id} — {report.meta[check_id].remediation}")
     console.print(
         "\n[dim]Review it first:[/dim]\n"
-        f"  ansible-playbook -i <host>, {path} --check --diff\n"
-        f"  ansible-playbook -i <host>, {path} --tags ssh,kernel"
+        + (
+            "  <user> has to be a regular user who logs in with an SSH key and has sudo\n"
+            if ansible.LOCKOUT_RISKY.intersection(automated)
+            else ""
+        )
+        + f"  ansible-playbook -i <host>, -u <user> {path} --check --diff\n"
+        f"  ansible-playbook -i <host>, -u <user> {path} --tags ssh,kernel"
     )
+
+
+def _select(report: Report, only: str | None, skip: str | None, category: str | None) -> None:
+    """Keep the results the options ask for, whether the report is new or was saved."""
+
+    def names(option: str | None) -> set[str]:
+        return {name.strip() for name in option.split(",")} if option else set()
+
+    if unknown := sorted(i for i in names(only) | names(skip) if registry.get(i) is None):
+        err_console.print(f"[red]unknown check id:[/red] {', '.join(unknown)}")
+        raise typer.Exit(code=2)
+    report.results = [
+        result
+        for result in report.results
+        if result.check_id not in names(skip)
+        and (not only or result.check_id in names(only))
+        and (not category or report.meta[result.check_id].category in names(category))
+    ]
 
 
 def _report_from_json(data: dict) -> Report:

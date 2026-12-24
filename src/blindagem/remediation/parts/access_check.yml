@@ -1,0 +1,28 @@
+# Whoever gets in with a key, as a regular user, and becomes root with sudo does not need root
+# or password logins. Nothing is predicted here: the playbook logs in once more to prove it.
+- name: Check that you can do without root and password logins
+  tags: @tags@
+  when: not (blindagem_allow_lockout | default(false) | bool)
+  vars:
+    ansible_become: false
+    ansible_ssh_args: @key_only@
+  block:
+    - name: Log in once more, with an SSH key and nothing else
+      ansible.builtin.command: sh -c 'id -u; echo "$LOGNAME $SSH_CONNECTION"'
+      become: false
+      register: blindagem_login
+      ignore_unreachable: true
+      changed_when: false
+      check_mode: false
+
+    - name: Refuse to lock you out
+      ansible.builtin.assert:
+        that:
+          - ansible_connection in ['ssh', 'ansible.builtin.ssh']
+          - ansible_ssh_args == @key_only@
+          - blindagem_login.stdout_lines | default(['0']) | first | int > 0
+          - ansible_facts.user_uid == 0
+        fail_msg: >-
+          You could be locked out, so nothing was changed. Run the playbook over SSH, with a key,
+          as a regular user who has sudo: ansible-playbook -i <host>, -u <user> fix.yml
+          With console access you can skip this check: -e blindagem_allow_lockout=true

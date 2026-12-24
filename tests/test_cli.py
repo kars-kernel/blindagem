@@ -109,3 +109,64 @@ def test_audit_does_not_modify_the_audited_tree(rootfs):
     runner.invoke(app, ["audit", "--root", str(rootfs)])
     after = {p: p.stat().st_mtime_ns for p in rootfs.rglob("*") if p.is_file()}
     assert before == after, "the audit must be read-only"
+
+
+@pytest.mark.parametrize("state", ["missing", "empty"])
+@pytest.mark.parametrize("command", ["fix", "explain"])
+def test_missing_remediation_files_are_an_error(rootfs, tmp_path, monkeypatch, state, command):
+    """A broken install must not pass for a system where nothing can be automated."""
+    tasks = tmp_path / "tasks"
+    if state == "empty":
+        tasks.mkdir()
+    monkeypatch.setattr("blindagem.remediation.ansible.TASKS_DIR", tasks)
+    out = tmp_path / "fix.yml"
+    args = {
+        "fix": ["fix", "--root", str(rootfs), "-o", str(out)],
+        "explain": ["explain", "ssh.root_login"],
+    }[command]
+
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == 2
+    assert "installation is incomplete" in " ".join(result.output.split())
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("saved", [False, True], ids=["live", "from a saved report"])
+def test_fix_applies_only_and_skip(rootfs, tmp_path, saved):
+    (rootfs / "etc/ssh/sshd_config").write_text("PermitRootLogin yes\nX11Forwarding yes\n")
+    source = ["--root", str(rootfs)]
+    if saved:
+        report = tmp_path / "report.json"
+        runner.invoke(app, ["audit", *source, "--output", str(report)])
+        source = ["--from-json", str(report)]
+    out = tmp_path / "fix.yml"
+
+    selection = ["--category", "ssh", "--skip", "ssh.root_login"]
+    assert runner.invoke(app, ["fix", *source, *selection, "-o", str(out)]).exit_code == 0
+    assert "X11Forwarding=no" in out.read_text()
+    assert "PermitRootLogin=no" not in out.read_text()
+
+    assert (
+        runner.invoke(app, ["fix", *source, "--only", "perms.shadow", "-o", str(out)]).exit_code
+        == 0
+    )
+    assert "X11Forwarding=no" not in out.read_text()
+
+
+@pytest.mark.parametrize("option", ["--only", "--skip"])
+def test_fix_rejects_an_unknown_check_id(rootfs, tmp_path, option):
+    args = ["fix", "--root", str(rootfs), option, "ssh.rootlogin", "-o", str(tmp_path / "fix.yml")]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2
+    assert "ssh.rootlogin" in result.output
+
+
+def test_fix_says_when_it_matters_how_you_connect(rootfs, tmp_path):
+    def output(check_id: str) -> str:
+        (rootfs / "etc/ssh/sshd_config").write_text("PermitRootLogin yes\nX11Forwarding yes\n")
+        args = ["fix", "--root", str(rootfs), "--only", check_id, "-o", str(tmp_path / "fix.yml")]
+        return runner.invoke(app, args).output
+
+    assert "logs in with an SSH key" in output("ssh.root_login")
+    assert "logs in with an SSH key" not in output("ssh.x11_forwarding")

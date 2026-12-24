@@ -1,0 +1,150 @@
+- name: Refuse tags that ask for only part of the SSH fixes
+  ansible.builtin.assert:
+    that: (ansible_run_tags + ansible_skip_tags) | select('match', 'ssh[.]') | list | length == 0
+    fail_msg: >-
+      The SSH fixes are applied and verified together, so they cannot be chosen by tag.
+      Choose them when generating the playbook: blindagem fix --only <ids>, or --skip <ids>.
+  tags: [always]
+
+# One task on purpose. Once it starts it does not need the connection, so it can undo what it
+# did even if sshd stops answering halfway through.
+- name: Harden the SSH configuration, or leave it as it was
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -c
+      - |
+        set -uf
+        umask 022
+        trap : HUP PIPE
+        dir=/etc/ssh/sshd_config.d
+        file=$dir/00-blindagem.conf new=$dir/.blindagem-new old=$dir/.blindagem-old
+        keywords="$(echo "$SETTINGS" | sed 's/=[^ ]*//g; s/ /|/g; s/Challenge/KbdInteractiveAuthentication|&/')"
+        stop() { echo "$*" >&2; exit 1; }
+
+        # Prints which of our keywords have an unsafe value, for a plain connection, for root and
+        # for the account running this: Match blocks can make the three differ.
+        unsafe() {
+          for user in '' root "$ACCOUNT"; do
+            config="$(/usr/sbin/sshd -T "$@" ${user:+-C "user=$user,host=$ADDRESS,addr=$ADDRESS"} 2>&1)" ||
+              { printf '%s\n' "$config"; return; }
+            found="$(printf '%s\n' "$config" | grep -iE "^($keywords) " | grep -vE ' (no|[0-4])$')" &&
+              echo "for ${user:-everyone}:" $found
+          done
+        }
+        # Daemons that accept connections: run by root, not a session, not inside a container.
+        daemons() {
+          for pid in $(pgrep --ns 1 --nslist pid -U 0 -f '^(sshd: )?/[^ ]*/sshd( |$)'); do
+            case "$(readlink "/proc/$pid/exe")" in */sshd | */sshd' (deleted)') echo "$pid" ;; esac
+          done
+        }
+        restart() {
+          if [ -d /run/systemd/system ]; then systemctl restart "$SERVICE"; else service "$SERVICE" restart; fi >&2
+          sleep 1
+        }
+        # The time of the directory is put back too, or the next run would take it for a change.
+        clean() { rm -f "$new" "$old" && touch -cd "$stamp" "$dir"; }
+        undo() {
+          if [ -e "$old" ]; then mv -f "$old" "$file"; else rm -f "$file"; fi && clean ||
+            stop "$1. $file COULD NOT BE PUT BACK. It has to be replaced by $old or, without that one, deleted."
+        }
+
+        # Options win over every file, so this shows the result without writing anything.
+        problem="$(unsafe $(echo "$SETTINGS" | sed 's/[^ ]*/-o&/g'))"
+        [ -z "$problem" ] ||
+          stop "Nothing was changed. sshd would refuse the new settings, or a Match block undoes them: $problem"
+
+        # Without it no daemon is found, which would look like an sshd that is not running.
+        pgrep --ns 1 --nslist pid -U 0 . >/dev/null 2>&1 ||
+          stop "Nothing was changed. pgrep is missing (package procps)."
+        set -- $(daemons)
+        [ $# -le 1 ] || stop "Nothing was changed. More than one sshd is running (processes $*), and only one is handled."
+        if [ $# = 1 ]; then
+          # Restarting would also apply whatever else changed since the daemon started.
+          started="$(awk '$1 == "btime" {boot = $2} END {printf "%.2f", boot + $22 / 100 + 1}' /proc/stat "/proc/$1/stat")"
+          pending="$(find -L /etc/ssh ! -path '/etc/ssh/ssh_config*' -newermt "@$started")" ||
+            stop "Nothing was changed. Could not tell whether sshd is using the current files."
+          [ -z "$pending" ] ||
+            stop "Nothing was changed. These changed after sshd started:" $pending \
+              "- Restart sshd, check that you can still log in, and run this again."
+        fi
+
+        content="$(echo '# Written by blindagem. sshd keeps the first value it reads.'
+          echo "$SETTINGS" | tr ' =' '\n '
+          [ ! -e "$file" ] || grep -viE "^[[:space:]]*(#|\$|($keywords)[[:space:]=])" "$file")"
+        if [ "$content" = "$(cat "$file" 2>/dev/null)" ] && [ -z "$(unsafe)" ]; then
+          echo "sshd already uses these settings."
+          exit 0
+        fi
+        if [ "$CHECK" = True ]; then
+          echo "Would write $file:" "$content"
+          echo "Whether another file wins over it only shows when the playbook really runs."
+          exit 0
+        fi
+
+        stamp="$(stat -c %y "$dir")" && rm -f "$new" "$old" && printf '%s\n' "$content" >"$new" &&
+          { [ ! -e "$file" ] || ln "$file" "$old"; } && mv -f "$new" "$file" ||
+          { clean; stop "Nothing was changed. Could not write in $dir."; }
+        problem="$(unsafe)"
+        if [ -n "$problem" ]; then
+          undo "$problem"
+          stop "The change was undone, because sshd would still use: $problem. Either another file sets it" \
+            "first (grep -rniE '$keywords' /etc/ssh), or /etc/ssh/sshd_config does not start with" \
+            "'Include $dir/*.conf'."
+        fi
+
+        if [ $# = 1 ] && [ "$RESTART" = True ]; then
+          restart
+          case " $(echo $(daemons)) " in
+            '  ') problem="sshd did not start again" ;;
+            *" $1 "*) problem="the restart did not replace the running sshd (process $1)" ;;
+          esac
+          if [ -n "$problem" ]; then
+            undo "$problem"
+            [ -n "$(daemons)" ] || restart
+            [ -n "$(daemons)" ] || stop "NO SSHD IS RUNNING. DO NOT CLOSE THIS SESSION: you could not open another." \
+              "The change was undone, but sshd does not start with the previous configuration either."
+            stop "The change was undone: $problem."
+          fi
+        else
+          echo "sshd was not restarted. If it is running, it still uses the old settings."
+        fi
+        clean
+        echo "The new settings are in $file."
+        matches="$(grep -rniE '^[[:space:]]*match[[:space:]]' /etc/ssh/sshd_config "$dir")" &&
+          echo "Match blocks were only checked for root and for you:" "$matches"
+        [ ! -e "$dir/10-blindagem.conf" ] ||
+          echo "$dir/10-blindagem.conf, from blindagem 1.0.0, can be removed if the audit passes without it."
+  environment:
+    SETTINGS: @settings@
+    ACCOUNT: "{{ blindagem_session[1] | default('') }}"
+    ADDRESS: "{{ blindagem_session[2] | default('192.0.2.1') }}"
+    SERVICE: "{{ 'ssh' if ansible_facts.os_family == 'Debian' else 'sshd' }}"
+    RESTART: "{{ not (skip_service_restart | default(false) | bool) }}"
+    CHECK: "{{ ansible_check_mode }}"
+  vars:
+    # From the access check: UID, account, and the four fields of SSH_CONNECTION.
+    blindagem_session: "{{ (blindagem_login | default({})).stdout | default('') | split }}"
+  register: blindagem_ssh
+  changed_when: "'The new settings are in' in blindagem_ssh.stdout"
+  failed_when: false
+  check_mode: false
+  tags: [ssh]
+
+- name: Report how it went
+  ansible.builtin.assert:
+    that: blindagem_ssh.rc == 0
+    fail_msg: "{{ blindagem_ssh.stderr }}"
+    success_msg: "{{ blindagem_ssh.stdout_lines }}"
+  tags: [ssh]
+
+# On a connection of its own. The one in use so far stays open.
+- name: Log in through the new sshd (if this fails, keep your sessions open and restore access)
+  ansible.builtin.wait_for_connection:
+    timeout: 20
+  vars:
+    ansible_ssh_args: @key_only@
+  when:
+    - blindagem_ssh is changed
+    - blindagem_login.stdout is defined
+  tags: [ssh]

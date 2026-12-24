@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib.resources import files
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FunctionLoader, select_autoescape
 
 from ..models import SEVERITY_WEIGHT, CheckMeta, CheckResult, Report, Severity, Status
 from ..scoring import category_scores
 
-TEMPLATE_DIR = Path(__file__).parent / "templates"
+#: Not Path(__file__): inside blindagem.pyz the template is a zip entry, not a file on disk.
+TEMPLATE_DIR = files(__package__) / "templates"
 
 SEVERITY_ORDER = {
     Severity.CRITICAL: 0,
@@ -42,7 +44,7 @@ def _environment() -> Environment:
     # Autoescaping matters here: file names and account names come from the
     # audited system and must never be able to inject markup.
     return Environment(
-        loader=FileSystemLoader(str(TEMPLATE_DIR)),
+        loader=FunctionLoader(lambda name: (TEMPLATE_DIR / name).read_text(encoding="utf-8")),
         autoescape=select_autoescape(["html", "xml", "j2"], default_for_string=True),
         trim_blocks=True,
         lstrip_blocks=True,

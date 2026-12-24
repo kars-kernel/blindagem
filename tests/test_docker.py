@@ -7,6 +7,7 @@ them with: pytest -m docker (they need Docker and the two built images).
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 
@@ -18,10 +19,17 @@ WEAK = "blindagem-weak"
 HARDENED = "blindagem-hardened"
 
 
+def _unavailable(reason: str) -> None:
+    """Skip on a laptop without Docker. In CI a missing image must not look like a pass."""
+    if os.environ.get("CI"):
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
 def _audit(image: str) -> dict:
     """Run the auditor inside a throwaway container and return its JSON report."""
     if shutil.which("docker") is None:
-        pytest.skip("docker is not installed")
+        _unavailable("docker is not installed")
     result = subprocess.run(
         ["docker", "run", "--rm", image, "blindagem", "audit", "--json", "--profile", "container"],
         capture_output=True,
@@ -30,7 +38,7 @@ def _audit(image: str) -> dict:
         check=False,
     )
     if result.returncode != 0:
-        pytest.skip(f"image {image} is not available: {result.stderr.strip()[:200]}")
+        _unavailable(f"image {image} is not available: {result.stderr.strip()[:200]}")
     return json.loads(result.stdout)
 
 
