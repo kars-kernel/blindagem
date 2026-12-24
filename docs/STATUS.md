@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-12-23, on branch `fix/ci-e2e`.
+Last updated: 2026-12-24, on branch `fix/ci-e2e`.
 
 ## Where it stands
 
@@ -8,7 +8,7 @@ The tool is complete and released: 29 checks, scoring with coverage, JSON and HT
 profiles and exceptions, Ansible remediation, offline auditing and a single-file build.
 Repository, tag `v1.0.0` and the release with `blindagem.pyz` are published.
 
-Verified locally on 2026-12-23 with Python 3.11 and 3.12. On `main`, every CI job passes except
+Verified locally on 2026-12-24 with Python 3.11 and 3.12. On `main`, every CI job passes except
 "integration and end to end", which fails in `tests/e2e/run.sh`:
 
 | Gate | State |
@@ -48,20 +48,16 @@ This job was green in September but would have failed on the next push. `typer` 
 
 Applying the v1.0.0 playbook to the weak container ended with exit 0 while `sshd -T` still
 answered `permitrootlogin yes`: `00-weak.conf` sorts before `10-blindagem.conf`. Where the
-settings did take effect, a server whose only key belonged to root was left with no way in,
-because the guard accepted that key and the playbook then disabled root login. Both were
-reproduced in containers before the fix.
+settings did take effect, a server whose only key belonged to root was left with no way in.
 
-The playbook now writes `00-blindagem.conf`, checks the result with `sshd -T`, and fails naming
-the conflicting file. `tests/test_docker_ssh.py` covers conflicts, `Match` blocks, a config
-without `Include`, the upgrade from 1.0.0, seven lock-out cases and real logins.
+A first fix on this branch (`0c9af05`) was reviewed and replaced: it could leave a configuration
+sshd refuses to start with, and approved administrators who could not log in. The SSH fixes are
+now one block with a rollback, and the playbook checks one named account instead of searching
+for one. `tests/test_docker_ssh.py` holds 55 cases against a real sshd, most of which fail on
+`0c9af05`. The playbook was also applied by hand over SSH to Debian 11, Ubuntu 24.04 and
+AlmaLinux 9 containers (on AlmaLinux without the restart, which needs systemd).
 
-Known limits:
-
-- `Match` blocks that apply to some connections only are listed, not treated as a failure.
-- The guard does not read `AllowUsers` or `AuthorizedKeysCommand`, and cannot tell whether the
-  key holder may use sudo.
-- The containers have no service manager, so the real `Restart ssh` is not exercised.
+The limits are in the README, under "Applying the fixes".
 
 ## Fixed: `blindagem.pyz` could not find its own files
 
@@ -77,7 +73,7 @@ and `tests/test_pyz.py` compares both with what the installed package produces.
 ## To do before showing this to anyone
 
 - [ ] Push `fix/ci-e2e` and confirm the end-to-end job is green in CI.
-- [ ] Publish a new release: v1.0.0 has both SSH problems, and its `blindagem.pyz` cannot
+- [ ] Publish a new release: v1.0.0 has the SSH problems, and its `blindagem.pyz` cannot
       generate fixes or HTML reports.
 - [ ] Record `docs/screenshots/demo.gif` and uncomment the image line in `README.md`
       (instructions in `docs/screenshots/README.md`).

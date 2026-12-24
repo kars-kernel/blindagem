@@ -51,10 +51,11 @@ Ou copie um arquivo só para o servidor: baixe o `blindagem.pyz` da última rele
 | `blindagem list-checks` | Lista todas as verificações. |
 | `blindagem explain ssh.root_login` | Explica uma verificação em detalhe. |
 | `blindagem fix -o fix.yml` | Gera o playbook Ansible das falhas encontradas. |
+| `blindagem fix --skip ssh.x11_forwarding` | Escolhe as correções (`--only`, `--skip`, `--category`). |
 
 ## Antes e depois
 
-Números de `bash tests/e2e/run.sh` no container fraco de teste, em 23/12/2026, com 17 de 29
+Números de `bash tests/e2e/run.sh` no container fraco de teste, em 24/12/2026, com 17 de 29
 checks avaliados (o perfil `container` pula o que não se aplica ali):
 
 | Etapa | Nota | Checks falhando |
@@ -66,6 +67,35 @@ checks avaliados (o perfil `container` pula o que não se aplica ali):
 A nota continua em 49 depois do playbook porque um check crítico falhando a limita a esse
 valor, e o playbook nunca apaga contas. Os números variam com as atualizações pendentes na
 imagem base, que o playbook só instala quando pedido (`--tags updates.pending`).
+
+## Aplicando as correções
+
+```bash
+ansible-playbook -i meuservidor, fix.yml -e blindagem_admin_user=alice --check --diff
+ansible-playbook -i meuservidor, fix.yml -e blindagem_admin_user=alice
+```
+
+`blindagem_admin_user` é a conta com que você vai entrar depois. É obrigatória quando o playbook
+desativa o login de root ou por senha, ou liga o firewall. Ele para antes de alterar qualquer
+coisa se a conta não for um usuário comum com shell que funcione, chave SSH sem opções como
+`command=` ou `from=` e sudo, ou se o `sshd` não a deixar entrar. Com acesso de console dá para
+pular essa checagem: `-e blindagem_allow_lockout=true`.
+
+As correções de SSH formam um bloco só: ele testa os valores novos, grava
+`/etc/ssh/sshd_config.d/00-blindagem.conf`, reinicia o sshd e confere o resultado com `sshd -T`.
+Se um passo falhar, `/etc/ssh` volta ao que era. Por isso elas não podem ser escolhidas com
+`--tags ssh.root_login`; escolha ao gerar o playbook. `--tags ssh` funciona.
+
+O que não está coberto:
+
+- Opções na linha de comando do sshd (`sshd -o ...`) vencem qualquer arquivo, e nem a auditoria
+  nem o playbook as enxergam.
+- Blocos `Match` são conferidos para root e para o administrador. Os que se aplicam a root são
+  listados, mas exceções para outras contas ou endereços não são avaliadas.
+- Chaves vindas de `AuthorizedKeysCommand` e certificados SSH não contam como acesso; se o
+  administrador só tiver isso, o playbook se recusa a continuar.
+- O reinício é testado pelo script de init, em containers Debian e Ubuntu. O reinício pelo
+  systemd e o sshd iniciado por socket do systemd não foram testados.
 
 ## Como está organizado
 
@@ -96,8 +126,8 @@ Detalhes em [docs/architecture.md](docs/architecture.md).
   senha anula o resto.
 - **Exceções continuam visíveis.** Uma exceção no `blindagem.yaml` conta como aprovada na
   nota, mas aparece no relatório com a justificativa. Nada some.
-- **Proteção contra trancar o acesso.** Antes de endurecer o SSH ou ligar o firewall, o
-  playbook confirma que existe chave utilizável e que a porta do SSH está liberada.
+- **Na dúvida, recusar.** Antes de fechar um acesso, o playbook confere se a conta indicada
+  ainda consegue entrar e usar sudo, e libera no firewall todas as portas em que o sshd escuta.
 
 ## Status das verificações
 

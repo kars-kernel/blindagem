@@ -9,12 +9,17 @@ uses [semantic versioning](https://semver.org/).
 ### Fixed
 
 - **SSH fixes had no effect when another drop-in came first.** The playbook wrote
-  `10-blindagem.conf` and reported success, but sshd keeps the first value it reads. It now
-  writes `00-blindagem.conf`, asks `sshd -T` for the result, and fails naming the file and line
-  in the way. Exceptions made by `Match` blocks are listed.
-- **The lock-out guard accepted a key that was about to stop working.** With a key only for
-  root, the playbook disabled passwords and root login and left nobody able to log in. The
-  guard now needs a usable key for an account that can still log in afterwards.
+  `10-blindagem.conf` and reported success, but sshd keeps the first value it reads. The SSH
+  fixes are now one block that writes `00-blindagem.conf`, restarts sshd, checks `sshd -T` for
+  root and the administrator, and restores `/etc/ssh` if anything fails.
+- **The playbook could lock everybody out.** With a key only for root, it disabled passwords and
+  root login. It now needs `-e blindagem_admin_user=<name>` and refuses unless that account can
+  log in with a key and use sudo afterwards.
+- `ssh.password_auth` passed while PAM still asked for a password through keyboard-interactive,
+  `ssh.root_login` did not see `Match User root`, and `ssh.config_perms` ignored
+  `sshd_config.d`. A host that passed with 1.0.0 may now fail.
+- The firewall fix only opened the port Ansible connects to. It now opens every port sshd
+  listens on.
 - **`blindagem.pyz` could not find its own files.** `fix` wrote a playbook with 0 tasks and
   listed every finding as manual work, `audit --html` crashed, and `explain` said that no
   check had an automated fix. The `blindagem-1.0.0.pyz` of the 1.0.0 release has this problem;
@@ -23,12 +28,16 @@ uses [semantic versioning](https://semver.org/).
   of reporting that nothing can be automated.
 - `blindagem.pyz` crashed on start when built with `typer` 0.29 or later.
 
+### Added
+
+- `fix --skip`. `--only`, `--skip` and `--category` also work with `--from-json`, and an unknown
+  check id is an error.
+
 ### Changed
 
-- Applying a new playbook moves the settings in force from `10-blindagem.conf` to the new file
-  and removes the old one. A file with lines added by hand is left in place and reported.
-- `blindagem_authorized_keys` still points the guard at another key file, but that file must
-  now contain a key.
+- SSH fixes are chosen when generating the playbook, no longer with `--tags <check id>`, which is
+  now refused. The category tag `ssh` still works.
+- The `10-blindagem.conf` written by 1.0.0 is left as it is. The new file is read first.
 
 ## [1.0.0] — 2026-09-16
 

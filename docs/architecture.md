@@ -34,7 +34,7 @@ No check touches the filesystem or runs a command directly. Everything goes thro
 | `config.py` | `blindagem.yaml`: profile, accepted exceptions, SUID allowlist. |
 | `checks/` | One module per category. Each check is a function plus its metadata. |
 | `report/` | JSON (machine-readable, the input for `--compare`) and HTML (for humans). |
-| `remediation/` | One Ansible task file per fixable check (`tasks/`), assembled into a playbook with the lock-out guard and the SSH verification around them (`parts/`). |
+| `remediation/` | One Ansible task file per fixable check (`tasks/`), assembled into a playbook. The SSH fixes are one block with a rollback, and the check that an administrator can still log in comes first (both in `parts/`). |
 
 ## Adding a check
 
@@ -56,7 +56,7 @@ def ip_forward(host: Host) -> CheckResult: ...
 ```
 
 Then: a `pass` test, a `fail` test, and — if the fix is safe to automate — a task file at
-`remediation/tasks/<id>.yml`. A test walks the registry and fails the build if a check has
+`remediation/tasks/<id>.yml` (for SSH, a line in `SSH_SETTINGS`). A test walks the registry and fails the build if a check has
 no rationale or no remediation text.
 
 ## Status, and why `skip` is not `pass`

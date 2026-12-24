@@ -60,7 +60,7 @@ Or copy a single file to the server: download `blindagem.pyz` from the latest re
 
 ## Before and after
 
-Numbers from `bash tests/e2e/run.sh` against the weak test container, 2026-12-23, with 17 of
+Numbers from `bash tests/e2e/run.sh` against the weak test container, 2026-12-24, with 17 of
 29 checks evaluated (the `container` profile skips what cannot apply there):
 
 | Step | Score | Failing checks |
@@ -72,6 +72,37 @@ Numbers from `bash tests/e2e/run.sh` against the weak test container, 2026-12-23
 The score stays at 49 after the playbook because a failing critical check caps it there, and
 the playbook never deletes accounts. The numbers move with the updates pending in the base
 image, which the playbook only installs when asked to (`--tags updates.pending`).
+
+## Applying the fixes
+
+```bash
+blindagem fix -o fix.yml                              # everything that failed
+blindagem fix --skip ssh.x11_forwarding -o fix.yml    # or a selection: --only, --skip, --category
+ansible-playbook -i myserver, fix.yml -e blindagem_admin_user=alice --check --diff
+ansible-playbook -i myserver, fix.yml -e blindagem_admin_user=alice
+```
+
+`blindagem_admin_user` is the account you will log in with afterwards. It is required when the
+playbook disables root or password logins, or turns on the firewall. The playbook stops before
+changing anything unless that account is a regular user with a working shell, an SSH key without
+options such as `command=` or `from=`, and sudo, and `sshd` would let it in. With console access
+you can skip this: `-e blindagem_allow_lockout=true`.
+
+The SSH fixes are a single block: it tries the new settings, writes
+`/etc/ssh/sshd_config.d/00-blindagem.conf`, restarts sshd and checks the result with `sshd -T`.
+If any step fails, `/etc/ssh` goes back to what it was. For that reason they cannot be picked
+with `--tags ssh.root_login`; choose them when generating the playbook. `--tags ssh` works.
+
+What it does not cover:
+
+- Options given on the sshd command line (`sshd -o ...`) win over every file, and neither the
+  audit nor the playbook sees them.
+- `Match` blocks are checked for root and for the administrator. Blocks that apply to root are
+  listed when they exist, but exceptions for other accounts or addresses are not judged.
+- Keys from `AuthorizedKeysCommand` and SSH certificates do not count as a way in, so the
+  playbook refuses if the administrator has nothing else.
+- The restart is tested through the init script, in Debian and Ubuntu containers. Restarting
+  through systemd, and sshd started by a systemd socket, are not tested.
 
 ## Architecture
 
@@ -105,8 +136,8 @@ Checks are *inspired by* the CIS Benchmarks; this tool does not certify complian
   score at 49: one account without a password undoes everything else.
 - **Accepted risks stay visible.** An exception in `blindagem.yaml` scores as a pass but is
   printed with its justification. Nothing disappears from the report.
-- **Lock-out guards.** Before tightening SSH or enabling a firewall, the playbook asserts
-  that a usable key exists and that the SSH port is allowed — otherwise it stops.
+- **Refuse when in doubt.** Before closing a way in, the playbook checks that the account you
+  name can still log in and use sudo, and opens every port sshd listens on in the firewall.
 
 ## Configuration
 
