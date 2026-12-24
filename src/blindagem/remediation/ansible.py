@@ -9,15 +9,17 @@ to generate, so those stay in the report as manual work.
 from __future__ import annotations
 
 import textwrap
+from importlib.resources import files
 from pathlib import Path
 
 import yaml
 
 from ..models import Report, Status
 
-TASKS_DIR = Path(__file__).parent / "tasks"
+#: Not Path(__file__): inside blindagem.pyz these are zip entries, not files on disk.
+TASKS_DIR = files(__package__) / "tasks"
 #: Task fragments that go around the fixes: guards and verification.
-PARTS_DIR = Path(__file__).parent / "parts"
+PARTS_DIR = files(__package__) / "parts"
 
 #: sshd keeps the first value it reads, so the name has to sort before other drop-ins.
 SSH_DROP_IN = "/etc/ssh/sshd_config.d/00-blindagem.conf"
@@ -58,9 +60,23 @@ collections:
 """
 
 
+class IncompleteInstallError(RuntimeError):
+    """The task files that ship with blindagem are not there."""
+
+
 def available_tasks() -> set[str]:
-    """Check ids that have an automated fix."""
-    return {path.stem for path in TASKS_DIR.glob("*.yml")}
+    """Check ids that have an automated fix.
+
+    Finding none is an error: reported as a result, it would read as "nothing here can
+    be automated".
+    """
+    entries = TASKS_DIR.iterdir() if TASKS_DIR.is_dir() else ()
+    tasks = {entry.name.removesuffix(".yml") for entry in entries if entry.name.endswith(".yml")}
+    if not tasks:
+        raise IncompleteInstallError(
+            f"no remediation task files in {TASKS_DIR}: this blindagem installation is incomplete"
+        )
+    return tasks
 
 
 def failing_checks(report: Report) -> list[str]:
@@ -76,7 +92,7 @@ def failing_checks(report: Report) -> list[str]:
 
 def _ssh_setting(check_id: str) -> str | None:
     """The sshd_config line a fix writes to the drop-in, or None if it writes none."""
-    for task in yaml.safe_load((TASKS_DIR / f"{check_id}.yml").read_text()):
+    for task in yaml.safe_load((TASKS_DIR / f"{check_id}.yml").read_text(encoding="utf-8")):
         module = task.get("ansible.builtin.lineinfile", {})
         if module.get("path") == SSH_DROP_IN:
             return module["line"]
@@ -84,7 +100,7 @@ def _ssh_setting(check_id: str) -> str | None:
 
 
 def _part(name: str, **values: str) -> str:
-    text = (PARTS_DIR / f"{name}.yml").read_text()
+    text = (PARTS_DIR / f"{name}.yml").read_text(encoding="utf-8")
     for key, value in values.items():
         text = text.replace(f"@{key}@", value)
     return _indent(text)
@@ -112,7 +128,9 @@ def build(report: Report) -> tuple[str, list[str], list[str]]:
     if ssh_settings:
         body.append(_part("ssh_prepare", **ssh_values))
     for check_id in automated:
-        body.append(_indent((TASKS_DIR / f"{check_id}.yml").read_text().rstrip("\n")))
+        body.append(
+            _indent((TASKS_DIR / f"{check_id}.yml").read_text(encoding="utf-8").rstrip("\n"))
+        )
         body.append("")
     if ssh_settings:
         body.append(_part("ssh_verify", **ssh_values))

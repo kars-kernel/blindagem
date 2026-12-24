@@ -39,7 +39,10 @@ blindagem = "blindagem.cli:app"
 blindagem = ["remediation/tasks/*.yml", "remediation/parts/*.yml", "report/templates/*"]
 
 [tool.pytest.ini_options]
-markers = ["docker: requires Docker and the test images"]
+markers = [
+    "docker: requires Docker and the test images",
+    "pyz: builds blindagem.pyz with pip, or tests the file named in BLINDAGEM_PYZ",
+]
 testpaths = ["tests"]
 
 [tool.ruff]

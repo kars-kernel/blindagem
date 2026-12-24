@@ -66,6 +66,11 @@ def main(
     """blindagem — audit, explain, fix."""
 
 
+def _incomplete_install(exc: ansible.IncompleteInstallError) -> typer.Exit:
+    err_console.print(f"[red]error:[/red] {exc}")
+    return typer.Exit(code=2)
+
+
 def _load_config(config_path: str | None, profile: str | None, host: Host) -> Config:
     try:
         cfg = Config.load(config_path, profile)
@@ -283,7 +288,10 @@ def explain(check_id: str = typer.Argument(..., help="Check id, e.g. ssh.root_lo
     body.append(f"{meta.rationale}\n")
     body.append("\nHow to fix it\n", style="bold")
     body.append(f"{meta.remediation}\n")
-    has_task = meta.id in ansible.available_tasks()
+    try:
+        has_task = meta.id in ansible.available_tasks()
+    except ansible.IncompleteInstallError as exc:
+        raise _incomplete_install(exc) from exc
     body.append(
         "\nAutomated fix available in 'blindagem fix'.\n"
         if has_task
@@ -311,7 +319,10 @@ def fix(
     else:
         report, _cfg = _run_audit(root, config, profile, only, category)
 
-    path, automated, manual = ansible.write(report, output)
+    try:
+        path, automated, manual = ansible.write(report, output)
+    except ansible.IncompleteInstallError as exc:
+        raise _incomplete_install(exc) from exc
     console.print(f"Playbook written to [bold]{path}[/bold] ({len(automated)} tasks)")
     for check_id in automated:
         console.print(f"  [green]•[/green] {check_id}")

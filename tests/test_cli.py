@@ -109,3 +109,24 @@ def test_audit_does_not_modify_the_audited_tree(rootfs):
     runner.invoke(app, ["audit", "--root", str(rootfs)])
     after = {p: p.stat().st_mtime_ns for p in rootfs.rglob("*") if p.is_file()}
     assert before == after, "the audit must be read-only"
+
+
+@pytest.mark.parametrize("state", ["missing", "empty"])
+@pytest.mark.parametrize("command", ["fix", "explain"])
+def test_missing_remediation_files_are_an_error(rootfs, tmp_path, monkeypatch, state, command):
+    """A broken install must not pass for a system where nothing can be automated."""
+    tasks = tmp_path / "tasks"
+    if state == "empty":
+        tasks.mkdir()
+    monkeypatch.setattr("blindagem.remediation.ansible.TASKS_DIR", tasks)
+    out = tmp_path / "fix.yml"
+    args = {
+        "fix": ["fix", "--root", str(rootfs), "-o", str(out)],
+        "explain": ["explain", "ssh.root_login"],
+    }[command]
+
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == 2
+    assert "installation is incomplete" in " ".join(result.output.split())
+    assert not out.exists()

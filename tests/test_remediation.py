@@ -130,7 +130,7 @@ def test_every_notify_points_at_a_real_handler(rootfs, make_host):
 
 
 def test_task_files_all_use_capitalised_names():
-    for path in sorted(ansible.TASKS_DIR.glob("*.yml")):
+    for path in sorted(ansible.TASKS_DIR.iterdir(), key=lambda entry: entry.name):
         for task in yaml.safe_load(path.read_text()):
             assert task["name"][0].isupper(), f"{path.name}: '{task['name']}'"
 
