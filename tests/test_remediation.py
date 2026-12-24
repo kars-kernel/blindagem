@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import yaml
 
 from blindagem.config import Config
@@ -139,6 +141,16 @@ def test_ssh_and_the_firewall_each_have_their_own_access_check(rootfs, make_host
     tasks = yaml.safe_load(playbook)[0]["tasks"]
     tags = [task["tags"] for task in tasks if task["name"] == ACCESS_CHECK]
     assert tags == [["ssh"], ["net.firewall_active", "net"]]
+
+
+def test_switches_are_read_as_yes_or_no():
+    """``-e name=false`` arrives as text, and any text that is not empty counts as true."""
+    entries = [*ansible.TASKS_DIR.iterdir(), *ansible.PARTS_DIR.iterdir()]
+    text = "\n".join(entry.read_text() for entry in entries)
+    uses = re.findall(r"(?:skip_service_restart|blindagem_allow_lockout) \|.*", text)
+    assert len(uses) == 6
+    for use in uses:
+        assert "| default(false) | bool)" in use
 
 
 def test_no_access_check_when_no_way_in_is_closed(rootfs, make_host):

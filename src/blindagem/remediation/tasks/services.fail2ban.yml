@@ -9,5 +9,5 @@
     name: fail2ban
     enabled: true
     state: started
-  when: not (skip_service_restart | default(false))
+  when: not (skip_service_restart | default(false) | bool)
   tags: [services.fail2ban, services]

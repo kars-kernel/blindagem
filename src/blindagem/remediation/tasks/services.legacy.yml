@@ -11,5 +11,5 @@
     - vsftpd
     - xinetd
   failed_when: false
-  when: not (skip_service_restart | default(false))
+  when: not (skip_service_restart | default(false) | bool)
   tags: [services.legacy, services]

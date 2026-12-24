@@ -117,7 +117,7 @@
     ACCOUNT: "{{ blindagem_session[1] | default('') }}"
     ADDRESS: "{{ blindagem_session[2] | default('192.0.2.1') }}"
     SERVICE: "{{ 'ssh' if ansible_facts.os_family == 'Debian' else 'sshd' }}"
-    RESTART: "{{ not (skip_service_restart | default(false)) }}"
+    RESTART: "{{ not (skip_service_restart | default(false) | bool) }}"
     CHECK: "{{ ansible_check_mode }}"
   vars:
     # From the access check: UID, account, and the four fields of SSH_CONNECTION.

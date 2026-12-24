@@ -2,7 +2,7 @@
 # or password logins. Nothing is predicted here: the playbook logs in once more to prove it.
 - name: Check that you can do without root and password logins
   tags: @tags@
-  when: not (blindagem_allow_lockout | default(false))
+  when: not (blindagem_allow_lockout | default(false) | bool)
   vars:
     ansible_become: false
     ansible_ssh_args: @key_only@

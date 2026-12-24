@@ -374,6 +374,15 @@ def test_a_second_sshd_is_refused(ready: Server):
     assert ready.etc_ssh() == before
 
 
+@pytest.mark.parametrize(("value", "skipped"), [("false", False), ("true", True)])
+def test_skipping_the_restart_is_a_yes_or_no(ready: Server, value: str, skipped: bool):
+    """With -e name=value, Ansible hands over the text, and any text counts as true."""
+    ready.give_key("root")
+    assert ready.fix("-e", f"skip_service_restart={value}"), ready.output
+    assert ("sshd was not restarted" in ready.output) == skipped
+    assert (ready.login("root") == "root") == skipped
+
+
 def test_a_failure_elsewhere_does_not_leave_the_old_daemon_running(ready: Server):
     ready.give_key("root")
     ready.generate()
@@ -578,6 +587,12 @@ def test_a_home_directory_from_the_user_database_is_never_run(ready: Server):
 def test_console_access_can_be_declared(server: Server):
     assert server.fix(*THROUGH_DOCKER, "-e", "blindagem_allow_lockout=true"), server.output
     assert server.effective() == SAFE
+
+
+@pytest.mark.parametrize("value", ["false", "no", "0"])
+def test_not_allowing_a_lockout_is_not_allowing_it(ready: Server, value: str):
+    ready.give_key("root")
+    assert_refused(ready, "-e", f"blindagem_allow_lockout={value}", user="root")
 
 
 def test_not_being_able_to_log_in_afterwards_is_a_failure(ready: Server):
