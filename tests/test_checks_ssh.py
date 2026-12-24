@@ -129,3 +129,49 @@ def test_falls_back_to_files_when_sshd_t_fails(rootfs, make_host, monkeypatch):
 def test_include_loop_does_not_hang(rootfs, check_result):
     write_sshd(rootfs, "Include /etc/ssh/sshd_config\nPermitRootLogin no\n")
     assert check_result("ssh.root_login").status is Status.PASS
+
+
+def test_password_auth_fails_while_pam_still_asks_for_one(rootfs, check_result):
+    """Keyboard-interactive is on by default, and through PAM it is a password prompt."""
+    write_sshd(rootfs, "PasswordAuthentication no\nUsePAM yes\n")
+    result = check_result("ssh.password_auth")
+    assert result.status is Status.FAIL
+    assert "keyboard-interactive" in result.message
+    write_sshd(rootfs, "PasswordAuthentication no\nUsePAM yes\nKbdInteractiveAuthentication no\n")
+    assert check_result("ssh.password_auth").status is Status.PASS
+
+
+def test_password_auth_accepts_a_second_factor_after_a_key(rootfs, check_result):
+    config = "PasswordAuthentication no\nUsePAM yes\nAuthenticationMethods "
+    write_sshd(rootfs, config + "publickey,keyboard-interactive\n")
+    assert check_result("ssh.password_auth").status is Status.PASS
+    write_sshd(rootfs, config + "publickey keyboard-interactive\n")  # either one is enough
+    assert check_result("ssh.password_auth").status is Status.FAIL
+
+
+def test_config_perms_covers_the_drop_ins(rootfs, check_result):
+    drop_ins = rootfs / "etc/ssh/sshd_config.d"
+    write_dropin(rootfs, "50-site.conf", "X11Forwarding no\n")
+    assert check_result("ssh.config_perms").status is Status.PASS
+
+    (drop_ins / "50-site.conf").chmod(0o666)
+    assert "50-site.conf" in check_result("ssh.config_perms").evidence[0]
+    (drop_ins / "50-site.conf").chmod(0o644)
+
+    drop_ins.chmod(0o777)
+    result = check_result("ssh.config_perms")
+    assert result.status is Status.FAIL
+    assert "0777" in result.evidence[0]
+
+
+def test_root_login_asks_what_applies_to_root(rootfs, make_host, check_result, monkeypatch):
+    """A 'Match User root' block does not show up in a plain 'sshd -T'."""
+    from blindagem.host import CommandResult
+
+    monkeypatch.setattr("os.geteuid", lambda: 0)
+    root = "user=root,host=192.0.2.1,addr=192.0.2.1"
+    commands = {
+        ("/usr/sbin/sshd", "-T"): CommandResult(0, "permitrootlogin no\n", ""),
+        ("/usr/sbin/sshd", "-T", "-C", root): CommandResult(0, "permitrootlogin yes\n", ""),
+    }
+    assert check_result("ssh.root_login", make_host(commands)).status is Status.FAIL

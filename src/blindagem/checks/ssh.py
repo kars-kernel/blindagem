@@ -51,15 +51,18 @@ def _parse_file(
             sources[keyword] = str(path)
 
 
-def effective_config(host: Host) -> tuple[dict[str, str], str]:
+def effective_config(host: Host, user: str | None = None) -> tuple[dict[str, str], str]:
     """Effective sshd settings and where they came from.
 
     Prefers ``sshd -T`` (resolves Include and Match exactly as the daemon does,
-    but needs root); falls back to parsing the files.
+    but needs root); falls back to parsing the files. With ``user``, Match blocks
+    for that user count; 192.0.2.1 is reserved for documentation, so it stands for
+    a connection from no address in particular.
     """
     if host.is_root():
+        connection = ["-C", f"user={user},host=192.0.2.1,addr=192.0.2.1"] if user else []
         for binary in ("/usr/sbin/sshd", "/sbin/sshd", "sshd"):
-            result = host.run([binary, "-T"])
+            result = host.run([binary, "-T", *connection])
             if result and result.returncode == 0 and result.stdout.strip():
                 effective: dict[str, str] = {}
                 for line in result.stdout.splitlines():
@@ -90,10 +93,11 @@ def _setting_check(
     fail_message: str = "",
     warn_message: str = "",
     default: str | None = None,
+    user: str | None = None,
 ) -> CheckResult:
     if not _installed(host):
         return CheckResult(check_id, Status.SKIP, "no SSH server configuration found")
-    values, source = effective_config(host)
+    values, source = effective_config(host, user)
     raw = values.get(keyword, default)
     if raw is None:
         return CheckResult(check_id, Status.PASS, f"{keyword} is not set (OpenSSH default is safe)")
@@ -122,7 +126,7 @@ def _setting_check(
         ),
         remediation=(
             "Set 'PermitRootLogin no' in /etc/ssh/sshd_config.d/00-blindagem.conf, "
-            "then reload sshd."
+            "then restart sshd. Another account has to be able to log in and use sudo first."
         ),
         reference="CIS Linux Benchmark 5.2 (SSH server configuration)",
     )
@@ -137,6 +141,7 @@ def root_login(host: Host) -> CheckResult:
         fail_message="SSH allows direct root login",
         warn_message="SSH allows root login with a key (no password)",
         default="prohibit-password",
+        user="root",
     )
 
 
@@ -150,12 +155,15 @@ def root_login(host: Host) -> CheckResult:
             "Password logins can be brute-forced from anywhere on the internet, and bots try "
             "thousands of them a day. A private key cannot be guessed."
         ),
-        remediation="Set 'PasswordAuthentication no' after confirming your key works.",
+        remediation=(
+            "Set 'PasswordAuthentication no' and 'KbdInteractiveAuthentication no' after "
+            "confirming your key works."
+        ),
         reference="CIS Linux Benchmark 5.2 (SSH server configuration)",
     )
 )
 def password_auth(host: Host) -> CheckResult:
-    return _setting_check(
+    result = _setting_check(
         host,
         "ssh.password_auth",
         "passwordauthentication",
@@ -163,6 +171,25 @@ def password_auth(host: Host) -> CheckResult:
         fail_message="SSH accepts password authentication",
         default="yes",
     )
+    if result.status is Status.PASS and _pam_asks_for_a_password(effective_config(host)[0]):
+        return CheckResult(
+            "ssh.password_auth",
+            Status.FAIL,
+            "SSH still accepts passwords, through keyboard-interactive and PAM",
+            ["KbdInteractiveAuthentication yes and UsePAM yes"],
+        )
+    return result
+
+
+def _pam_asks_for_a_password(values: dict[str, str]) -> bool:
+    # The keyword was called ChallengeResponseAuthentication before OpenSSH 8.7.
+    names = ("kbdinteractiveauthentication", "challengeresponseauthentication")
+    enabled = [values[name].lower() for name in names if name in values] or ["yes"]
+    if "yes" not in enabled or values.get("usepam", "no").lower() != "yes":
+        return False
+    # Harmless as a second factor: every way in has to go through a key as well.
+    methods = values.get("authenticationmethods", "any").split()
+    return not all("publickey" in method.split(",") for method in methods)
 
 
 @check(
@@ -255,16 +282,40 @@ def x11_forwarding(host: Host) -> CheckResult:
 @check(
     CheckMeta(
         id="ssh.config_perms",
-        title="sshd_config is only writable by root",
+        title="The SSH configuration is only writable by root",
         category=CATEGORY,
         severity=Severity.MEDIUM,
         rationale=(
             "If any other user can edit the SSH configuration, they can quietly re-enable root "
             "login or password authentication and hand themselves a permanent way in."
         ),
-        remediation="chown root:root /etc/ssh/sshd_config && chmod 600 /etc/ssh/sshd_config",
+        remediation=(
+            "chown root:root /etc/ssh/sshd_config && chmod 600 /etc/ssh/sshd_config, and "
+            "chown -R root:root /etc/ssh/sshd_config.d && chmod -R go-w /etc/ssh/sshd_config.d"
+        ),
         reference="CIS Linux Benchmark 5.2 (SSH server configuration)",
     )
 )
 def config_perms(host: Host) -> CheckResult:
-    return perm_check(host, "ssh.config_perms", "/etc/ssh/sshd_config", max_mode=0o600)
+    check_id = "ssh.config_perms"
+    result = perm_check(host, check_id, "/etc/ssh/sshd_config", max_mode=0o600)
+    if result.status in (Status.SKIP, Status.ERROR):
+        return result
+    # Whoever can write a drop-in, or add one, controls sshd just as well.
+    drop_ins = "/etc/ssh/sshd_config.d"
+    paths = [drop_ins, *(f"{drop_ins}/{p.name}" for p in host.glob(f"{drop_ins}/*.conf"))]
+    others = [perm_check(host, check_id, path, max_mode=0o755) for path in paths]
+    problems = [
+        f"{path}: {problem}"
+        for path, other in zip(paths, others, strict=True)
+        if other.status is Status.FAIL
+        for problem in other.evidence
+    ]
+    if problems:
+        return CheckResult(
+            check_id,
+            Status.FAIL,
+            "The SSH configuration can be changed by others",
+            [*result.evidence, *problems],
+        )
+    return result
