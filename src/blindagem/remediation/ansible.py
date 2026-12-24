@@ -110,10 +110,11 @@ def _guarded_parts(automated: list[str]) -> list[str]:
     ssh = [check_id for check_id in automated if check_id in SSH_SETTINGS]
     risky = LOCKOUT_RISKY.intersection(automated)
     parts = []
-    if risky:
-        tags = ["ssh"] if risky & set(ssh) else []
-        tags += [FIREWALL, "net"] if FIREWALL in risky else []
-        parts.append(_part("access_check", tags=tags))
+    # One for each, or skipping the tags of one would leave the other without its check.
+    if risky & set(ssh):
+        parts.append(_part("access_check", tags=["ssh"]))
+    if FIREWALL in risky:
+        parts.append(_part("access_check", tags=[FIREWALL, "net"]))
     if SSH_PERMISSIONS in automated:
         parts.append(_task(SSH_PERMISSIONS))
     if ssh:

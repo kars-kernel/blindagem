@@ -78,6 +78,14 @@ class Server:
         self.sh(f"blindagem fix {selection} -o /tmp/fix.yml")
         self.playbook.write_text(self.sh("cat /tmp/fix.yml"))
 
+    def generate_ssh_and_firewall(self) -> None:
+        """The audit only fails the firewall where there is one, so it gets to see a dummy."""
+        dummy = "#!/bin/sh\\necho Status: inactive\\n"
+        self.sh(f"printf '{dummy}' > /usr/sbin/ufw; chmod +x /usr/sbin/ufw")
+        self.generate("--only ssh.root_login,net.firewall_active")
+        self.sh("rm /usr/sbin/ufw")
+        assert "Install ufw" in self.playbook.read_text()
+
     def apply(self, *args: str, user: str = "admin") -> bool:
         """Run the playbook over SSH, unless the arguments say otherwise. True if it succeeds."""
         connection = ("-i", f"{self.address},", "-u", user, "--private-key", str(self.key))
@@ -442,6 +450,17 @@ def test_the_firewall_opens_every_port_sshd_listens_on(ready: Server):
     assert "2022/tcp" in rules
 
 
+def test_the_firewall_keeps_the_port_of_this_session_open(ready: Server):
+    """Only the login of the access check knows it, and it has to run without the SSH fixes."""
+    ready.generate_ssh_and_firewall()
+    ready.sh("apt-get update -qq && apt-get install -qq ufw 2>&1")
+    ready.sh("service ssh stop; /usr/sbin/sshd -p 2222; sleep 1")
+    before = ready.etc_ssh()
+    assert ready.apply("-e", "ansible_port=2222", "--skip-tags", "ssh"), ready.output
+    assert "2222/tcp" in ready.sh("ufw status")
+    assert ready.etc_ssh() == before
+
+
 # ------------------------------------------------------------------------- lock-out
 
 
@@ -458,6 +477,37 @@ def test_root_is_refused(ready: Server):
     ready.give_key("root")
     ready.sh(f"echo 'DenyUsers admin' > {DROP_INS}/50-x.conf; service ssh restart")
     assert_refused(ready, user="root")
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        "--skip-tags=net",
+        "--skip-tags=net.firewall_active",
+        "--tags=ssh",
+        "--skip-tags=ssh",
+        "--tags=net",
+        "--tags=net.firewall_active",
+        "--tags=ssh,net --skip-tags=net",
+    ],
+)
+def test_no_choice_of_tags_leaves_out_the_access_check(ready: Server, tags: str):
+    ready.give_key("root")
+    ready.generate_ssh_and_firewall()
+    ready.sh("service ssh restart")
+    before = ready.etc_ssh()
+    assert not ready.apply(*tags.split(), user="root")
+    assert "You could be locked out" in ready.output
+    assert ready.etc_ssh() == before
+
+
+def test_the_ssh_fixes_work_without_the_firewall(ready: Server):
+    ready.generate_ssh_and_firewall()
+    ready.sh("service ssh restart")
+    assert ready.apply("--skip-tags", "net"), ready.output
+    assert ready.effective()["permitrootlogin"] == "no"
+    last_login = ready.output.split("TASK [Log in through the new sshd")[1]
+    assert f"ok: [{ready.address}]" in last_login.split("PLAY RECAP")[0]
 
 
 def test_another_account_with_uid_0_is_refused(ready: Server):

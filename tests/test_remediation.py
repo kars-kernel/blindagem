@@ -8,6 +8,8 @@ from blindagem.config import Config
 from blindagem.remediation import ansible
 from blindagem.runner import run
 
+from .conftest import ok, output
+
 
 def test_playbook_is_valid_yaml_with_one_play(rootfs, make_host):
     playbook, _automated, _manual = ansible.build(run(make_host()))
@@ -127,6 +129,16 @@ def test_access_is_checked_first_then_ssh_then_the_rest(rootfs, make_host):
     (rootfs / "etc/shadow").chmod(0o644)
     names = _names(_build(make_host, "ssh.password_auth", "perms.shadow"))
     assert names.index(ACCESS_CHECK) < names.index(SSH_TASK) < len(names) - 1
+
+
+def test_ssh_and_the_firewall_each_have_their_own_access_check(rootfs, make_host):
+    """With one check for both, skipping either tag would skip it for the other too."""
+    (rootfs / "etc/ssh/sshd_config").write_text("PermitRootLogin yes\n")
+    host = make_host({("ufw", "status"): ok(output("ufw-inactive.txt"))})
+    playbook, _automated, _manual = ansible.build(run(host))
+    tasks = yaml.safe_load(playbook)[0]["tasks"]
+    tags = [task["tags"] for task in tasks if task["name"] == ACCESS_CHECK]
+    assert tags == [["ssh"], ["net.firewall_active", "net"]]
 
 
 def test_no_access_check_when_no_way_in_is_closed(rootfs, make_host):
