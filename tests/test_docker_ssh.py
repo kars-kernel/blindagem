@@ -128,8 +128,10 @@ def container(options: list[str], image: str) -> Iterator[None]:
 
 @pytest.fixture
 def server(tmp_path: Path) -> Iterator[Server]:
-    # NET_ADMIN is for ufw, and only reaches the container's own network namespace.
-    with container(["--cap-add", "NET_ADMIN", "--tmpfs", "/small:size=64k"], IMAGE):
+    # NET_ADMIN is for ufw, and only reaches the container's own network namespace. SYS_PTRACE
+    # lets root look into the processes of other users, as it can on a real server.
+    options = "--cap-add NET_ADMIN --cap-add SYS_PTRACE --tmpfs /small:size=64k"
+    with container(options.split(), IMAGE):
         yield Server(tmp_path)
 
 
