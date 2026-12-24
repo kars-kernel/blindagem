@@ -144,14 +144,14 @@ def test_fix_applies_only_and_skip(rootfs, tmp_path, saved):
 
     selection = ["--category", "ssh", "--skip", "ssh.root_login"]
     assert runner.invoke(app, ["fix", *source, *selection, "-o", str(out)]).exit_code == 0
-    assert "X11Forwarding no" in out.read_text()
-    assert "PermitRootLogin no" not in out.read_text()
+    assert "X11Forwarding=no" in out.read_text()
+    assert "PermitRootLogin=no" not in out.read_text()
 
     assert (
         runner.invoke(app, ["fix", *source, "--only", "perms.shadow", "-o", str(out)]).exit_code
         == 0
     )
-    assert "X11Forwarding no" not in out.read_text()
+    assert "X11Forwarding=no" not in out.read_text()
 
 
 @pytest.mark.parametrize("option", ["--only", "--skip"])

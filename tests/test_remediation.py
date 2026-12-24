@@ -22,7 +22,7 @@ def test_playbook_only_contains_failing_checks(rootfs, make_host):
     report = run(make_host(), only=["ssh.root_login", "ssh.x11_forwarding"])
     playbook, automated, _manual = ansible.build(report)
     assert automated == ["ssh.root_login"]
-    assert "PermitRootLogin no" in playbook
+    assert "PermitRootLogin=no" in playbook
     assert "X11Forwarding no" not in playbook
 
 
@@ -111,32 +111,44 @@ def _build(make_host, *only: str) -> str:
 
 
 ACCESS_CHECK = "Check that you can do without root and password logins"
-SSH_BLOCK = "Harden the SSH configuration, all or nothing"
+SSH_TASK = "Harden the SSH configuration, or leave it as it was"
 
 
-def test_the_ssh_block_holds_only_the_selected_settings(rootfs, make_host):
+def test_the_ssh_task_holds_only_the_selected_settings(rootfs, make_host):
     (rootfs / "etc/ssh/sshd_config").write_text("PermitRootLogin yes\nX11Forwarding yes\n")
     playbook = _build(make_host, "ssh.root_login")
-    block = next(t for t in yaml.safe_load(playbook)[0]["tasks"] if t["name"] == SSH_BLOCK)
-    assert block["vars"]["blindagem_wanted"] == ["PermitRootLogin no"]
-    assert block["tags"] == ["ssh"]
+    task = next(t for t in yaml.safe_load(playbook)[0]["tasks"] if t["name"] == SSH_TASK)
+    assert task["environment"]["SETTINGS"] == "PermitRootLogin=no"
+    assert task["tags"] == ["ssh"]
 
 
 def test_access_is_checked_first_then_ssh_then_the_rest(rootfs, make_host):
     (rootfs / "etc/ssh/sshd_config").write_text("PasswordAuthentication yes\n")
     (rootfs / "etc/shadow").chmod(0o644)
     names = _names(_build(make_host, "ssh.password_auth", "perms.shadow"))
-    assert names.index(ACCESS_CHECK) < names.index(SSH_BLOCK) < len(names) - 1
+    assert names.index(ACCESS_CHECK) < names.index(SSH_TASK) < len(names) - 1
 
 
 def test_no_access_check_when_no_way_in_is_closed(rootfs, make_host):
     (rootfs / "etc/ssh/sshd_config").write_text("X11Forwarding yes\n")
     names = _names(_build(make_host, "ssh.x11_forwarding"))
-    assert SSH_BLOCK in names
+    assert SSH_TASK in names
     assert ACCESS_CHECK not in names
 
 
 def test_no_placeholder_is_left_in_the_playbook(rootfs, make_host):
     (rootfs / "etc/ssh/sshd_config").write_text("PermitRootLogin yes\n")
-    assert "@drop_in@" not in _build(make_host)
+    assert "@settings@" not in _build(make_host)
     assert "@tags@" not in _build(make_host)
+
+
+def test_permissions_are_fixed_before_the_settings(rootfs, make_host):
+    (rootfs / "etc/ssh/sshd_config").write_text("PermitRootLogin yes\n")
+    (rootfs / "etc/ssh/sshd_config").chmod(0o644)
+    names = _names(_build(make_host, "ssh.root_login", "ssh.config_perms"))
+    assert names.index("Let only root write the SSH configuration") < names.index(SSH_TASK)
+
+
+def test_the_header_does_not_suggest_what_the_playbook_refuses(make_host):
+    assert "--tags <category>" in _build(make_host)
+    assert "check id or" not in _build(make_host)

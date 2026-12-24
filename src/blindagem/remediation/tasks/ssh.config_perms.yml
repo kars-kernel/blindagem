@@ -1,0 +1,13 @@
+- name: Let only root write the SSH configuration
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: "{{ item.state }}"
+    recurse: "{{ item.state == 'directory' }}"
+    follow: false
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/ssh/sshd_config, state: file, mode: "0600"}
+    - {path: /etc/ssh/sshd_config.d, state: directory, mode: "u=rwX,go-w"}
+  tags: [ssh.config_perms, ssh]

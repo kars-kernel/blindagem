@@ -50,6 +50,7 @@ jobs:
       - run: ansible-galaxy collection install community.docker ansible.posix community.general
       - run: docker build -f tests/docker/Dockerfile.weak -t blindagem-weak .
       - run: docker build -f tests/docker/Dockerfile.hardened -t blindagem-hardened .
+      - run: docker build -f tests/docker/Dockerfile.systemd -t blindagem-systemd .
       - run: pytest -m docker
       - run: bash tests/e2e/run.sh
 

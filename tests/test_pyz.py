@@ -73,7 +73,7 @@ def test_the_playbook_is_the_same(zipped: Run, installed: Run, tmp_path: Path):
         _without_timing((tmp_path / name / "fix.yml").read_text())
         for name in ("zipped", "installed")
     )
-    assert "PermitRootLogin no" in from_package, "the fixture should need this fix"
+    assert "PermitRootLogin=no" in from_package, "the fixture should need this fix"
     assert from_zip == from_package
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ import pytest
 pytestmark = pytest.mark.docker
 
 IMAGE = os.environ.get("BLINDAGEM_WEAK_IMAGE", "blindagem-weak")
+SYSTEMD_IMAGE = os.environ.get("BLINDAGEM_SYSTEMD_IMAGE", "blindagem-systemd")
 NAME = f"blindagem-ssh-{os.getpid()}"
 DROP_INS = "/etc/ssh/sshd_config.d"
 KEYWORDS = ("permitrootlogin", "passwordauthentication", "x11forwarding", "maxauthtries")
@@ -91,6 +93,8 @@ class Server:
     def fix(self, *args: str, only: str = "", user: str = "admin") -> bool:
         """Audit, generate the playbook and apply it. True if it reports success."""
         self.generate(f"--only {only}" if only else "--category ssh")
+        # Whatever the test wrote is in use, unless sshd refuses it.
+        self.sh("service ssh restart", check=False)
         return self.apply(*args, user=user)
 
     def effective(self) -> dict[str, str]:
@@ -112,15 +116,21 @@ class Server:
         return self.output.strip().splitlines()[-1]
 
 
+@contextmanager
+def container(options: list[str], image: str) -> Iterator[None]:
+    run = ["docker", "run", "-d", "--name", NAME, *options, image]
+    subprocess.run(run, capture_output=True, check=True)
+    try:
+        yield
+    finally:
+        subprocess.run(["docker", "rm", "-f", NAME], capture_output=True, check=False)
+
+
 @pytest.fixture
 def server(tmp_path: Path) -> Iterator[Server]:
     # NET_ADMIN is for ufw, and only reaches the container's own network namespace.
-    options = ["-d", "--name", NAME, "--cap-add", "NET_ADMIN"]
-    subprocess.run(["docker", "run", *options, IMAGE], capture_output=True, check=True)
-    try:
+    with container(["--cap-add", "NET_ADMIN", "--tmpfs", "/small:size=64k"], IMAGE):
         yield Server(tmp_path)
-    finally:
-        subprocess.run(["docker", "rm", "-f", NAME], capture_output=True, check=False)
 
 
 @pytest.fixture
@@ -128,7 +138,7 @@ def ready(server: Server) -> Server:
     """The usual case: a regular user with a key and sudo, and the daemon is running."""
     server.add_user("admin")
     server.give_key("admin")
-    server.sh("service ssh start")
+    server.sh("chmod 600 /etc/ssh/sshd_config; service ssh start")
     return server
 
 
@@ -151,13 +161,16 @@ def test_a_second_run_writes_nothing_new(ready: Server):
     assert ready.fix(), ready.output
     before = ready.etc_ssh()
     assert ready.apply(), ready.output
+    assert "already uses these settings" in ready.output
+    assert "changed=0" in ready.output
     assert ready.etc_ssh() == before
 
 
 def test_the_check_mode_preview_changes_nothing(ready: Server):
     before = ready.etc_ssh()
     assert ready.fix("--check", "--diff"), ready.output
-    assert "+PermitRootLogin no" in ready.output
+    assert "PermitRootLogin no" in ready.output
+    assert "only shows when the playbook really runs" in ready.output
     assert ready.etc_ssh() == before
 
 
@@ -169,20 +182,20 @@ def test_settings_from_an_earlier_run_stay(ready: Server):
     assert ready.effective() == SAFE | {"maxauthtries": "6"}
 
 
-def test_a_stricter_value_is_not_loosened(ready: Server):
-    ready.generate("--only ssh.max_auth_tries")
-    ready.sh(f"rm {DROP_INS}/00-weak.conf")
-    ready.drop_in("50-site.conf", "MaxAuthTries 2")
-    assert ready.apply(), ready.output
-    assert ready.effective()["maxauthtries"] == "2"
+def test_a_server_without_the_drop_in_directory_is_left_alone(ready: Server):
+    ready.sh(f"rm -r {DROP_INS}")
+    before = ready.etc_ssh()
+    assert not ready.fix(only="ssh.x11_forwarding")
+    assert f"Could not write in {DROP_INS}" in ready.output
+    assert ready.etc_ssh() == before
 
 
-def test_a_config_without_include_gets_only_our_file(ready: Server):
+def test_a_config_without_include_is_refused_with_the_missing_line(ready: Server):
     ready.sh("sed -i '/^Include/d' /etc/ssh/sshd_config")
-    ready.drop_in("50-dormant.conf", "AllowUsers nobody")
-    assert ready.fix(), ready.output
-    assert ready.effective() == SAFE
-    assert "allowusers" not in ready.sh("/usr/sbin/sshd -T")
+    before = ready.etc_ssh()
+    assert not ready.fix()
+    assert "Include /etc/ssh/sshd_config.d/*.conf" in ready.output
+    assert ready.etc_ssh() == before
 
 
 def test_the_1_0_0_file_is_left_alone_and_mentioned(ready: Server):
@@ -215,25 +228,38 @@ def test_a_lowercase_directive_in_our_file_is_replaced(ready: Server):
 @pytest.mark.parametrize(
     ("name", "lines", "named"),
     [
-        pytest.param("00-aaa.conf", ["permitrootlogin yes"], "00-aaa.conf:1", id="earlier drop-in"),
         pytest.param(
-            "50-x.conf", ["Match all", "X11Forwarding yes"], "50-x.conf:2", id="Match all"
+            "00-aaa.conf",
+            ["permitrootlogin yes"],
+            "for everyone: permitrootlogin yes",
+            id="earlier drop-in",
+        ),
+        pytest.param(
+            "50-x.conf",
+            ["Match all", "X11Forwarding yes"],
+            "for everyone: x11forwarding yes",
+            id="Match all",
         ),
         pytest.param(
             "50-x.conf",
             ["Match User root", "PermitRootLogin=yes"],
-            "root permitrootlogin yes",
+            "for root: permitrootlogin yes",
             id="Match User root",
         ),
         pytest.param(
             "50-x.conf",
             ["Match User root", "Include /etc/ssh/extra.conf"],
-            "root permitrootlogin yes",
+            "for root: permitrootlogin yes",
             id="Include inside a Match",
         ),
         pytest.param(
             "50-x.conf",
-            ["AuthenticationMethods publickey,password"],
+            # Everybody but the account Ansible uses.
+            [
+                "AuthenticationMethods publickey,password",
+                "Match User admin",
+                "AuthenticationMethods any",
+            ],
             "AuthenticationMethods cannot be satisfied",
             id="invalid only when combined",
         ),
@@ -257,16 +283,84 @@ def test_a_directive_above_the_include_is_named_and_nothing_changes(ready: Serve
     ready.sh("sed -i '1i PasswordAuthentication yes' /etc/ssh/sshd_config")
     before = ready.etc_ssh()
     assert not ready.fix()
-    assert "/etc/ssh/sshd_config:1:" in ready.output
+    assert "for everyone: passwordauthentication yes" in ready.output
     assert ready.etc_ssh() == before
 
 
 def test_a_daemon_that_does_not_restart_is_not_a_success(ready: Server):
     """Stopped by hand and started without a pid file, so the init script cannot stop it."""
+    ready.generate()
     ready.sh("service ssh stop; /usr/sbin/sshd -o PidFile=none; sleep 1")
     before = ready.etc_ssh()
-    assert not ready.fix()
-    assert "Check that the restart replaced the old daemon" in ready.output
+    assert not ready.apply()
+    assert "did not replace the running sshd" in ready.output
+    assert ready.etc_ssh() == before
+
+
+@pytest.mark.parametrize("line", ["ListenAddress 203.0.113.5", "AllowUsers bob"])
+def test_changes_sshd_has_not_read_yet_are_not_activated(ready: Server, line: str):
+    ready.generate("--only ssh.x11_forwarding")
+    ready.sh("sleep 2")
+    ready.drop_in("60-pending.conf", line)
+    before = ready.etc_ssh()
+    assert not ready.apply()
+    assert "60-pending.conf" in ready.output
+    assert ready.etc_ssh() == before
+    assert ready.login("admin") == "admin"
+
+
+@pytest.mark.parametrize("multiplexing", [True, False])
+def test_an_sshd_that_does_not_come_back_is_announced(ready: Server, multiplexing: bool):
+    ready.generate()
+    ready.sh("echo SSHD_OPTS=-oListenAddress=203.0.113.5 > /etc/default/ssh")
+    before = ready.etc_ssh()
+    if not multiplexing:
+        ready.env["ANSIBLE_SSH_ARGS"] = "-o ControlMaster=no"
+    assert not ready.apply()
+    assert "NO SSHD IS RUNNING. DO NOT CLOSE THIS SESSION" in ready.output
+    assert ready.etc_ssh() == before
+
+
+def test_a_lost_connection_does_not_leave_half_a_change(ready: Server):
+    """Every process of the account is killed as soon as our file shows up."""
+    ready.drop_in("00-aaa.conf", "PermitRootLogin yes")
+    ready.generate()
+    ready.sh("service ssh restart")
+    before = ready.etc_ssh()
+    wait = f"while [ ! -e {DROP_INS}/00-blindagem.conf ]; do :; done"
+    ready.sh(f"({wait}; pkill -KILL -u admin; touch /tmp/cut) >/dev/null 2>&1 &")
+    assert not ready.apply()
+    assert "UNREACHABLE" in ready.output
+    ready.sh("test -e /tmp/cut; sleep 2")
+    assert ready.etc_ssh() == before
+
+
+def test_a_full_disk_costs_nothing(ready: Server):
+    ready.sh(
+        f"cp -a {DROP_INS}/. /small/; rm -r {DROP_INS}; ln -s /small {DROP_INS}\n"
+        "service ssh restart; head -c 1M /dev/zero > /small/filler || true"
+    )
+    ready.generate()
+    before = ready.sh("cd /small; cat *.conf; ls -A")
+    assert not ready.apply()
+    assert "Could not write" in ready.output, ready.output
+    assert ready.sh("cd /small; cat *.conf; ls -A") == before
+
+
+def test_another_user_cannot_pose_as_the_daemon(ready: Server):
+    ready.sh("useradd -m mallory")
+    fake = "exec -a 'sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups' sleep 9999"
+    ready.sh(f'runuser -u mallory -- bash -c "{fake}" >/dev/null 2>&1 &')
+    assert ready.fix(), ready.output
+    assert ready.effective() == SAFE
+
+
+def test_a_second_sshd_is_refused(ready: Server):
+    ready.generate()
+    ready.sh("/usr/sbin/sshd -p 2022 -o PidFile=/run/second.pid; sleep 1")
+    before = ready.etc_ssh()
+    assert not ready.apply()
+    assert "More than one sshd is running" in ready.output
     assert ready.etc_ssh() == before
 
 
@@ -275,6 +369,7 @@ def test_a_failure_elsewhere_does_not_leave_the_old_daemon_running(ready: Server
     ready.generate()
     failing = "    - name: Fail after SSH\n      ansible.builtin.command: /bin/false\n"
     ready.playbook.write_text(ready.playbook.read_text().rstrip("\n") + "\n\n" + failing)
+    ready.sh("service ssh restart")
     assert not ready.apply()
     assert ready.effective() == SAFE
     assert "Permission denied" in ready.login("root")
@@ -338,7 +433,7 @@ def test_a_drop_in_directory_open_to_everyone_is_closed(ready: Server):
 def test_the_firewall_opens_every_port_sshd_listens_on(ready: Server):
     ready.drop_in("50-port.conf", "Port 2222", "ListenAddress 0.0.0.0:2022")
     ready.sh("apt-get update -qq && apt-get install -qq ufw 2>&1")
-    assert ready.fix(only="net.firewall_active"), ready.output
+    assert ready.fix("-e", "ansible_port=2022", only="net.firewall_active"), ready.output
     rules = ready.sh("ufw status")
     assert "Status: active" in rules
     assert "2222/tcp" in rules
@@ -433,10 +528,49 @@ def test_console_access_can_be_declared(server: Server):
     assert server.effective() == SAFE
 
 
-def test_a_server_that_stops_answering_gets_its_configuration_back(ready: Server):
+def test_not_being_able_to_log_in_afterwards_is_a_failure(ready: Server):
     """The port was only in the command line of this daemon, so the restart loses it."""
+    ready.generate()
     ready.sh("service ssh stop; /usr/sbin/sshd -p 2222; sleep 1")
-    before = ready.etc_ssh()
-    assert not ready.fix("-e", "ansible_port=2222")
-    assert "Log in through the new daemon" in ready.output
-    assert ready.etc_ssh() == before
+    assert not ready.apply("-e", "ansible_port=2222")
+    assert "Log in through the new sshd (if this fails, keep your sessions open" in ready.output
+
+
+# -------------------------------------------------------------------------- systemd
+
+
+@pytest.fixture
+def systemd(tmp_path: Path) -> Iterator[Server]:
+    options = (
+        "--cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined"
+    )
+    options += " --cgroupns private --tmpfs /run --tmpfs /run/lock -e container=docker"
+    with container(options.split(), SYSTEMD_IMAGE):
+        server = Server(tmp_path)
+        server.sh("until systemctl is-active -q ssh.socket; do sleep 0.2; done; sleep 1")
+        server.add_user("admin")
+        server.give_key("admin")
+        server.sh("chmod 600 /etc/ssh/sshd_config")
+        yield server
+
+
+@pytest.mark.parametrize("unit", ["ssh.socket", "ssh.service"])
+def test_under_systemd(systemd: Server, unit: str):
+    if unit == "ssh.service":
+        systemd.sh("systemctl disable --now ssh.socket; systemctl enable --now ssh.service")
+    systemd.give_key("root")
+    assert systemd.fix(), systemd.output
+    assert systemd.sh(f"systemctl is-active {unit}").strip() == "active"
+    assert systemd.effective() == SAFE
+    assert systemd.login("admin") == "admin"
+    assert "Permission denied" in systemd.login("root")
+
+
+def test_under_systemd_an_sshd_that_does_not_come_back_is_announced(systemd: Server):
+    systemd.sh("systemctl disable --now ssh.socket; systemctl enable --now ssh.service")
+    systemd.generate()
+    systemd.sh("echo SSHD_OPTS=-oListenAddress=203.0.113.5 > /etc/default/ssh")
+    before = systemd.etc_ssh()
+    assert not systemd.apply()
+    assert "NO SSHD IS RUNNING. DO NOT CLOSE THIS SESSION" in systemd.output
+    assert systemd.etc_ssh() == before
