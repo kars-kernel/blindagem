@@ -52,6 +52,23 @@ Ou copie um arquivo só para o servidor: baixe o `blindagem.pyz` da última rele
 | `blindagem explain ssh.root_login` | Explica uma verificação em detalhe. |
 | `blindagem fix -o fix.yml` | Gera o playbook Ansible das falhas encontradas. |
 
+## Antes e depois
+
+Números de `bash tests/e2e/run.sh` no container fraco de teste, em 23/12/2026, com 17 de 29
+checks avaliados (o perfil `container` pula o que não se aplica ali):
+
+| Etapa | Nota | Checks falhando |
+|---|---|---|
+| Antes | 49 | 10 |
+| Depois do playbook | 49 | 5 |
+| Depois de também remover à mão a conta extra com UID 0 | 86 | 4 |
+
+A nota continua em 49 depois do playbook porque um check crítico falhando a limita a esse
+valor, e o playbook nunca apaga contas. Os quatro checks que ainda falham no fim são de SSH: o
+playbook grava `10-blindagem.conf`, mas esse container já tem um `00-weak.conf`, e o OpenSSH
+fica com o primeiro valor que lê. Os números variam com as atualizações pendentes na imagem
+base.
+
 ## Como está organizado
 
 ```mermaid

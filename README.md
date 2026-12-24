@@ -60,12 +60,20 @@ Or copy a single file to the server: download `blindagem.pyz` from the latest re
 
 ## Before and after
 
-Numbers from `bash tests/e2e/run.sh`: audit the weak container, apply the generated
-playbook, audit again.
+Numbers from `bash tests/e2e/run.sh` against the weak test container, 2026-12-23, with 17 of
+29 checks evaluated (the `container` profile skips what cannot apply there):
 
-| Environment | Score before | Score after playbook |
+| Step | Score | Failing checks |
 |---|---|---|
-| Weak test container | _run the e2e to fill in_ | _run the e2e to fill in_ |
+| Before | 49 | 10 |
+| After the playbook | 49 | 5 |
+| After also removing the extra UID 0 account by hand | 86 | 4 |
+
+The score stays at 49 after the playbook because a failing critical check caps it there, and
+the playbook never deletes accounts. The four checks still failing at the end are SSH settings:
+the playbook writes `10-blindagem.conf`, but this container already has a `00-weak.conf`, and
+OpenSSH keeps the first value it reads. The numbers move with the updates pending in the base
+image.
 
 ## Architecture
 
